@@ -1,0 +1,4 @@
+interface:
+  display_name: "NightPilot / 夜航员"
+  short_description: "Overnight autonomous Codex development"
+  default_prompt: "使用 NightPilot / 夜航员：进入全自动无人开发模式，接管当前项目，目标是持续开发完成。"

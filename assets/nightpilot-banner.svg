@@ -1,0 +1,46 @@
+<svg width="1200" height="420" viewBox="0 0 1200 420" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">NightPilot / Ye Hang Yuan</title>
+  <desc id="desc">A dark gradient banner for the NightPilot Codex autonomous development plugin.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1200" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#07111F"/>
+      <stop offset="0.45" stop-color="#122B3A"/>
+      <stop offset="1" stop-color="#F0A03B"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(920 126) rotate(123) scale(260 210)">
+      <stop stop-color="#FFE2A3" stop-opacity="0.9"/>
+      <stop offset="0.55" stop-color="#EBA44B" stop-opacity="0.2"/>
+      <stop offset="1" stop-color="#EBA44B" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+  <rect width="1200" height="420" rx="36" fill="url(#sky)"/>
+  <circle cx="920" cy="126" r="156" fill="url(#glow)"/>
+  <path d="M0 312C128 270 247 285 363 315C496 350 625 373 780 326C935 279 1042 278 1200 316V420H0V312Z" fill="#08111D" fill-opacity="0.86"/>
+  <path d="M0 352C142 314 274 327 410 355C553 384 684 397 841 358C976 324 1087 326 1200 354V420H0V352Z" fill="#050A12" fill-opacity="0.92"/>
+  <g opacity="0.88">
+    <path d="M109 92L114 104L127 105L117 113L120 126L109 119L98 126L101 113L91 105L104 104L109 92Z" fill="#F9D58B"/>
+    <path d="M218 66L221 74L230 75L223 81L225 90L218 85L210 90L212 81L205 75L214 74L218 66Z" fill="#F9D58B"/>
+    <path d="M476 96L479 104L488 105L481 111L483 120L476 115L468 120L470 111L463 105L472 104L476 96Z" fill="#F9D58B"/>
+    <path d="M657 58L660 66L669 67L662 73L664 82L657 77L649 82L651 73L644 67L653 66L657 58Z" fill="#F9D58B"/>
+  </g>
+  <g transform="translate(94 105)">
+    <rect x="0" y="0" width="106" height="106" rx="28" fill="#FFF7E1" fill-opacity="0.12" stroke="#F8D58A" stroke-opacity="0.46"/>
+    <path d="M31 64C42 83 70 83 80 61C65 70 42 69 31 64Z" fill="#F8D58A"/>
+    <path d="M53 20C39 20 28 31 28 45C28 59 39 70 53 70C67 70 78 59 78 45C78 31 67 20 53 20ZM53 31C61 31 67 37 67 45C67 53 61 59 53 59C45 59 39 53 39 45C39 37 45 31 53 31Z" fill="#FFF2C7"/>
+    <path d="M52 36L59 48H45L52 36Z" fill="#09111D"/>
+  </g>
+  <text x="230" y="154" fill="#FFF4CF" font-size="56" font-family="Segoe UI, Inter, Arial, sans-serif" font-weight="800">NightPilot</text>
+  <text x="230" y="205" fill="#F5CA76" font-size="31" font-family="Segoe UI, Inter, Arial, sans-serif" font-weight="650">夜航员 - unattended Codex development</text>
+  <text x="230" y="257" fill="#D8E6EC" font-size="24" font-family="Segoe UI, Inter, Arial, sans-serif">Long-running autonomous coding loops with queues, retries, verification, and handoffs.</text>
+  <g transform="translate(230 296)">
+    <rect x="0" y="0" width="164" height="42" rx="21" fill="#FFF7E1" fill-opacity="0.12" stroke="#F8D58A" stroke-opacity="0.42"/>
+    <text x="22" y="28" fill="#FFF4CF" font-size="17" font-family="Segoe UI, Inter, Arial, sans-serif" font-weight="700">Goal mode</text>
+    <rect x="184" y="0" width="170" height="42" rx="21" fill="#FFF7E1" fill-opacity="0.12" stroke="#F8D58A" stroke-opacity="0.42"/>
+    <text x="206" y="28" fill="#FFF4CF" font-size="17" font-family="Segoe UI, Inter, Arial, sans-serif" font-weight="700">Worktrees</text>
+    <rect x="374" y="0" width="170" height="42" rx="21" fill="#FFF7E1" fill-opacity="0.12" stroke="#F8D58A" stroke-opacity="0.42"/>
+    <text x="396" y="28" fill="#FFF4CF" font-size="17" font-family="Segoe UI, Inter, Arial, sans-serif" font-weight="700">Self-tests</text>
+  </g>
+</svg>

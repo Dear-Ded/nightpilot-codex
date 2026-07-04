@@ -1,0 +1,48 @@
+{
+  "name": "codex-autonomous-dev",
+  "version": "0.1.0+codex.20260704153259",
+  "description": "NightPilot / \u591c\u822a\u5458: reusable autonomous Codex development controller triggered by long-running, unattended, goal-mode, and full-auto project work.",
+  "author": {
+    "name": "Dear-Ded"
+  },
+  "homepage": "https://github.com/Dear-Ded/nightpilot-codex",
+  "repository": "https://github.com/Dear-Ded/nightpilot-codex",
+  "license": "MIT",
+  "keywords": [
+    "codex",
+    "autonomous-development",
+    "nightpilot",
+    "ai-agent",
+    "unattended-coding",
+    "workflow-automation"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "NightPilot / \u591c\u822a\u5458",
+    "shortDescription": "Overnight autonomous Codex development.",
+    "longDescription": "NightPilot / \u591c\u822a\u5458 adds a reusable Skill and local controller for existing or new projects. It should activate when users ask for long-running, unattended, goal-mode, full-auto, overnight, or hands-off development. It provides aggressive autonomous task execution, project and global permission hardening, wrapped old-workflow Codex command hardening, task queues, Git worktree branch isolation, long-conversation memory compaction, context handoff exports, sub-thread handoff prompts, network/auth failure recovery, resource guards, self-tests, and verification evidence tracking.",
+    "developerName": "Dear-Ded",
+    "category": "Productivity",
+    "capabilities": [
+      "Long-running autonomous development",
+      "Keyword-triggered unattended workflow hardening",
+      "Aggressive autonomous problem solving",
+      "Permission and sandbox diagnostics",
+      "Global Codex unattended defaults",
+      "Wrapped old-workflow command hardening",
+      "Existing project takeover",
+      "New project scaffolding",
+      "Task queue and state recovery",
+      "Git worktree branch isolation",
+      "Long conversation memory compaction",
+      "Context recall and handoff export",
+      "Sub-agent handoff prompt export",
+      "Verification evidence enforcement",
+      "Controller self-tests",
+      "Network and authorization blocker handling",
+      "Resource pressure guardrails"
+    ],
+    "defaultPrompt": "Use NightPilot / \u591c\u822a\u5458 with $codex-autonomous-dev to take over this project in full-auto mode."
+  },
+  "mcpServers": "./.mcp.json"
+}
