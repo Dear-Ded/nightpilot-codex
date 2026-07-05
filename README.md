@@ -1,282 +1,196 @@
 <p align="center">
-  <img src="assets/nightpilot-banner.svg" alt="NightPilot / Ye Hang Yuan banner" width="100%">
+  <img src="assets/nightpilot-banner.svg" alt="NightPilot / 夜航员 banner" width="100%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Dear-Ded/nightpilot-codex"><img alt="Repository" src="https://img.shields.io/badge/GitHub-nightpilot--codex-0B1220?style=for-the-badge&logo=github"></a>
+  <a href="https://github.com/Dear-Ded/nightpilot-codex"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-nightpilot--codex-0B1220?style=for-the-badge&logo=github"></a>
   <img alt="Codex plugin" src="https://img.shields.io/badge/Codex-plugin-F0A03B?style=for-the-badge">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-234A57?style=for-the-badge">
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-1D5F73?style=for-the-badge&logo=python&logoColor=white">
 </p>
 
 <p align="center">
-  <strong>Language</strong>
-  <br>
-  <a href="README.md">English</a>
-  ·
-  <a href="README.zh-CN.md">简体中文</a>
-</p>
-
-<h1 align="center">NightPilot</h1>
-
-<p align="center">
-  <strong>Autonomous overnight development for Codex.</strong>
-  <br>
-  Turn one product goal into a durable local coding loop with task queues, retries, worktrees, verification evidence, and context handoffs.
+  <strong>NightPilot / 夜航员</strong><br>
+  A lightweight Codex autonomy layer for long-running, low-interruption development.
 </p>
 
 <p align="center">
-  <a href="#one-sentence-start"><strong>Start in one sentence</strong></a>
-  ·
-  <a href="docs/QUICKSTART.md"><strong>Quickstart</strong></a>
-  ·
-  <a href="docs/ARCHITECTURE.md"><strong>Architecture</strong></a>
-  ·
-  <a href="docs/FAQ.md"><strong>FAQ</strong></a>
-  ·
-  <a href="https://github.com/Dear-Ded/nightpilot-codex/releases"><strong>Releases</strong></a>
+  <a href="#english">English</a> ·
+  <a href="docs/README.zh-CN.md">简体中文</a> ·
+  <a href="docs/QUICKSTART.md">Quickstart</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/FAQ.md">FAQ</a>
 </p>
 
----
+## English
 
-## Why NightPilot
+NightPilot helps Codex stay useful during long development runs. It turns a rough product goal into
+a durable local workflow with state files, task queues, retry classification, worktree isolation,
+context handoffs, verification evidence, resource guards, and release privacy checks.
 
-Codex can already write code. NightPilot focuses on the harder problem: keeping long development work moving when the user is away.
+It does not replace Codex. It does not bypass Codex internals, OAuth, payment, missing secrets,
+CAPTCHA, powered-off machines, or platform outages.
 
-It is built for projects that need:
+## Why It Exists
 
-- fewer approval interruptions in controlled Codex child processes;
-- long-running local execution with visible task state;
-- automatic task splitting and branch/worktree isolation;
-- retry handling for transient network and command failures;
-- verification evidence before implementation work is marked done;
-- context compaction and handoff when a conversation gets too long;
-- an old-project takeover path that does not rewrite the whole repository.
+Long Codex sessions often fail for operational reasons rather than coding reasons:
 
-The Chinese name is **夜航员**: a pilot that keeps the project moving through the night.
+- approval prompts interrupt unattended work;
+- network timeouts or package registry failures stop the whole run;
+- long conversations drift or lose important decisions;
+- multiple tasks collide in the same working tree;
+- logs, caches, and run artifacts grow without bounds;
+- old conversations need a low-cost way to adopt the workflow;
+- release packages can accidentally include private local state.
+
+NightPilot adds an operating layer around the original Codex mechanics instead of pretending to
+change the model or the Codex platform.
 
 ## One-Sentence Start
 
-Use this in a Codex conversation inside any project:
+Use this in any Codex conversation inside a project:
 
 ```text
-Use $codex-autonomous-dev, also known as NightPilot / 夜航员. Enter full-auto unattended development mode, take over the current project, and work toward this goal: <your goal>. Do not just give me steps. Start long-running execution directly.
+Use NightPilot / 夜航员 ($codex-autonomous-dev) to take over this project in full-auto unattended development mode. Goal: <your goal>. Execute directly; do not only give steps.
 ```
 
-Chinese invocation:
+Chinese version:
 
 ```text
-使用 $codex-autonomous-dev，也就是 NightPilot / 夜航员。进入全自动无人开发模式，接管当前项目，目标是：<你的目标>。请不要只给步骤，直接开始长时间执行。
+使用 NightPilot / 夜航员（$codex-autonomous-dev）接管当前项目，进入全自动无人开发模式。目标是：<你的目标>。请直接执行，不要只给步骤。
 ```
 
-When the skill is loaded, Codex should inspect the current project, harden execution policy, initialize `.codex-autonomous/`, seed a task queue, audit permissions, and start the run loop when the user asked to begin.
+When loaded, the skill should run the low-cost activation path:
 
-## Feature Overview
+```powershell
+python <controller> activate --goal "<your goal>"
+```
 
-| Capability | What NightPilot Does |
+When the user explicitly wants the machine to keep running unattended:
+
+```powershell
+python <controller> activate --goal "<your goal>" --start-loop
+```
+
+## Core Capabilities
+
+| Capability | What NightPilot does |
 | --- | --- |
-| One-sentence activation | Triggers on `NightPilot`, `夜航员`, `$codex-autonomous-dev`, `full-auto`, `overnight`, `hands-off`, `全自动`, `无人`, and similar intent. |
-| Existing project takeover | Initializes durable state without forcing a new project structure. |
-| Approval hardening | Normalizes controlled Codex commands with unattended approval and full-access sandbox flags where appropriate. |
-| Durable task queue | Stores queued/running/verified/blocked task state before launching workers. |
-| Worktree isolation | Uses branch-scoped Git worktrees by default for implementation tasks. |
-| Failure classification | Separates auth blockers, network retries, timeouts, worktree conflicts, command failures, and resource pressure. |
-| Verification evidence | Leaves code-changing tasks as `needs_verification` unless focused verification evidence exists. |
-| Context handoff | Logs key turns, compacts long context, recalls state, and exports handoff packages. |
-| Resource guard | Pauses when memory pressure is too high instead of destabilizing the machine. |
-| Old workflow bridge | Provides explicit wording and script fallback for old Codex conversations. |
+| Low-cost old conversation takeover | One sentence can trigger project inspection, state initialization, hardening, goal adoption, readiness audit, and optional run loop start. |
+| Old workflow retrofit | `retrofit-state` writes the latest runtime guardrails into queued task prompts so older loops can pass them to future workers. |
+| Permission hardening | Adds non-interactive Codex child-process settings where Codex supports them and can harden future Codex defaults. |
+| Honest authorization handling | Parks real login/OAuth/payment/secret blockers instead of pretending to bypass them. |
+| Network resilience | Classifies transient network failures, retries with bounded backoff and jitter, then parks only the affected task if needed. |
+| Anti-hallucination recovery guard | Network failures must not rewrite OS networking, restart/reinstall Codex, reopen the parent Codex app, or create a replacement Codex. |
+| Durable task queue | Stores queue, runs, blockers, and conversation summaries in `.codex-autonomous/`. |
+| Worktree isolation | Uses branch/worktree lanes for implementation tasks when the target project is a Git repository. |
+| Long-context management | Logs decisions, compacts noisy conversations, recalls state, and exports handoff packages. |
+| Resource guard | Checks memory, disk, and active worker pressure before long loops. |
+| Retention cleanup | Bounds run directories and log size so long runs do not become cache/log leaks. |
+| Privacy gate | Scans release packages for local paths, runtime state, caches, logs, and secret-like content before publishing. |
 
 ## How It Works
 
 ```mermaid
 flowchart LR
     A["User goal"] --> B["NightPilot skill trigger"]
-    B --> C["Project hardening"]
+    B --> C["activate"]
     C --> D[".codex-autonomous state"]
     D --> E["Task queue"]
-    E --> F["Git worktree or project root"]
+    E --> F["Git worktree when safe"]
     F --> G["codex exec worker"]
-    G --> H["Verification command"]
+    G --> H["Verification"]
     H --> I{"Result"}
     I -->|passed| J["verified"]
-    I -->|no evidence| K["needs_verification"]
-    I -->|network or timeout| L["retry_wait"]
+    I -->|missing evidence| K["needs_verification"]
+    I -->|network/timeout| L["retry_wait"]
     I -->|auth required| M["blocked_auth"]
-    I -->|dirty or conflict| N["blocked_worktree"]
+    I -->|resource pressure| N["retry_wait / pause"]
 ```
-
-NightPilot treats project files as the source of truth. A fresh Codex session can recover from `.codex-autonomous/state.json` instead of relying on chat memory.
 
 ## Installation
 
-### Local Codex Plugin
-
-Clone this repository into your local plugin directory:
+### Codex Plugin
 
 ```powershell
-git clone https://github.com/Dear-Ded/nightpilot-codex $env:USERPROFILE\plugins\codex-autonomous-dev
-```
-
-Install it from your personal marketplace if your Codex setup already uses `~/.agents/plugins/marketplace.json`:
-
-```powershell
+git clone https://github.com/Dear-Ded/nightpilot-codex <plugins-dir>/codex-autonomous-dev
 codex plugin add codex-autonomous-dev@personal
-```
-
-If the personal marketplace entry does not exist yet, add this plugin entry to the marketplace plugin list:
-
-```json
-{
-  "name": "codex-autonomous-dev",
-  "source": {
-    "source": "local",
-    "path": "./plugins/codex-autonomous-dev"
-  },
-  "policy": {
-    "installation": "AVAILABLE",
-    "authentication": "ON_INSTALL"
-  },
-  "category": "Productivity"
-}
 ```
 
 ### User-Level Skill Fallback
 
-If you only want the skill and controller, copy the skill and scripts into your Codex skills directory:
+This fallback is important for old conversations and local experiments:
 
 ```powershell
-$dest = "$env:USERPROFILE\.codex\skills\codex-autonomous-dev"
-New-Item -ItemType Directory -Force -Path $dest | Out-Null
-Copy-Item .\skills\codex-autonomous-dev\* $dest -Recurse -Force
-New-Item -ItemType Directory -Force -Path "$dest\scripts" | Out-Null
-Copy-Item .\scripts\autonomous_dev*.py "$dest\scripts\" -Force
+mkdir -Force ~/.codex/skills/codex-autonomous-dev
+Copy-Item ./skills/codex-autonomous-dev/* ~/.codex/skills/codex-autonomous-dev/ -Recurse -Force
 ```
 
-Then open a new Codex conversation and use the one-sentence start prompt.
-
-## Controller Commands
-
-Run these from a target project root. Replace `<controller>` with:
-
-- `scripts/autonomous_dev.py` from this repository, or
-- `~/.codex/skills/codex-autonomous-dev/scripts/autonomous_dev.py` after user-level skill installation.
+## Useful Commands
 
 ```powershell
-python <controller> init
-python <controller> harden-global
-python <controller> harden-project
-python <controller> adopt-workflow --goal "Build the requested product end to end"
+python <controller> activate --goal "Build the requested product"
+python <controller> activate --goal "Build the requested product" --start-loop
+python <controller> sleep-ready
+python <controller> retrofit-state
 python <controller> audit-permissions
+python <controller> status
+python <controller> doctor
+python <controller> cleanup --dry-run
+python <controller> privacy-scan --path <publish-dir> --fail
+python <controller> recall-context
+python <controller> export-context-handoff
 python <controller> run-loop --max-cycles 0
 ```
 
-Useful inspection commands:
+## Boundaries
 
-```powershell
-python <controller> status
-python <controller> doctor
-python <controller> recall-context
-python <controller> export-context-handoff
-```
-
-## Project State
-
-NightPilot creates this directory inside the target project:
-
-```text
-.codex-autonomous/
-  config.json
-  state.json
-  runs/
-  logs/
-```
-
-For Git projects, the default strategy is a sibling worktree directory:
-
-```text
-../<repo-name>-codex-worktrees/<task-id>/
-```
-
-This keeps the primary working tree stable while autonomous workers make branch-scoped changes.
-
-## Honest Boundaries
-
-NightPilot improves unattended development, but it does not create impossible guarantees.
+NightPilot can reduce interruptions, recover state, and continue independent work. It cannot make
+unsafe or impossible guarantees.
 
 It can:
 
-- reduce approval prompts for new controlled Codex child processes;
-- retry transient network failures with backoff;
-- park authorization blockers and continue unrelated work;
-- avoid marking code changes verified without evidence;
-- resume from durable state after context loss.
+- reduce approval prompts for Codex child processes it owns;
+- set future Codex defaults when the user allows global hardening;
+- retry transient network failures with bounded backoff;
+- park real authorization blockers and continue unrelated work;
+- keep long-running state outside the chat context;
+- pause when the device is under resource pressure.
 
 It cannot:
 
-- modify an already-running Codex turn that did not load the skill;
-- bypass real OAuth, login, payment, secret, or account authorization requirements;
+- change an already-running parent Codex turn's approval policy;
+- bypass real login, OAuth, payment, CAPTCHA, missing secrets, or external account permissions;
 - keep a sleeping or powered-off machine running;
-- guarantee platform availability during external outages;
-- safely publish, pay, delete broadly, or enter credentials without explicit user intent.
+- guarantee external platform availability;
+- safely publish, pay, broadly delete, reset, or enter credentials without explicit user intent;
+- recover from network failures by rewriting OS network settings or Codex itself.
 
-## Repository Layout
+## Project Layout
 
 ```text
 .codex-plugin/
   plugin.json
 assets/
-  nightpilot-banner.svg
-  nightpilot-mark.svg
 docs/
-  ARCHITECTURE.md
-  FAQ.md
-  LOCALIZATION.md
-  QUICKSTART.md
-README.zh-CN.md
 scripts/
   autonomous_dev.py
   autonomous_dev_selftest.py
 skills/
   codex-autonomous-dev/
     SKILL.md
-    agents/openai.yaml
+    NIGHTPILOT_REQUIREMENTS_LOCK.md
     references/
 ```
 
 ## Validation
 
-Run controller self-tests:
-
 ```powershell
 python scripts/autonomous_dev_selftest.py
+python scripts/autonomous_dev.py doctor
+python scripts/autonomous_dev.py privacy-scan --path . --fail
 ```
-
-Validate the plugin with Codex's plugin validator when available:
-
-```powershell
-python <path-to-plugin-creator>\scripts\validate_plugin.py .
-```
-
-Validate the skill with Codex's skill validator when available:
-
-```powershell
-python <path-to-skill-creator>\scripts\quick_validate.py skills\codex-autonomous-dev
-```
-
-## Design Notes
-
-NightPilot borrows operational ideas from modern coding-agent and durable-workflow systems: visible agent workspaces, Git-centered reviewability, executable repair loops, role-separated work lanes, durable state, retries, and observable handoffs.
-
-The result is intentionally pragmatic: a local controller around Codex, not a large platform.
-
-## Name
-
-- English: **NightPilot**
-- Chinese: **夜航员**
-- Internal Codex plugin and skill id: `codex-autonomous-dev`
-
-The internal id stays stable so old prompts using `$codex-autonomous-dev` keep working.
 
 ## License
 
-MIT License. See [LICENSE](LICENSE).
+MIT

@@ -59,12 +59,89 @@ def test_parse_json_array_or_empty_returns_structured_list():
     assert_true(autonomous_dev.parse_json_array_or_empty("not json") == [], "invalid output should be []")
 
 
+def test_default_config_has_lightweight_resource_and_privacy_guards():
+    with tempfile.TemporaryDirectory() as tmp:
+        config = autonomous_dev.default_config(Path(tmp))
+        assert_true(config["resourceGuard"]["maxActiveCodexExec"] == 1, json.dumps(config))
+        assert_true(config["retention"]["maxRuns"] > 0, json.dumps(config))
+        assert_true(config["safety"]["privacyScanBeforePublish"] is True, json.dumps(config))
+
+
+def test_worker_prompt_forbids_network_hallucination_recovery():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        config = autonomous_dev.default_config(root)
+        task = autonomous_dev.make_task("network-test", "Network test", "Handle a network failure.")
+        prompt = autonomous_dev.build_prompt(root, task, root, config)
+        lowered = prompt.lower()
+        assert_true("never respond to network failure" in lowered, prompt)
+        assert_true("reinstalling codex" in lowered, prompt)
+        assert_true("reimplementing codex" in lowered, prompt)
+        assert_true("dns" in lowered and "firewall" in lowered, prompt)
+
+
+def test_privacy_scan_flags_private_paths_and_runtime_state():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        private_path = "C:" + "\\Users" + "\\alice\\secret-project"
+        (root / "README.md").write_text(private_path + "\n", encoding="utf-8")
+        (root / ".codex-autonomous" / "runs").mkdir(parents=True)
+        issues = autonomous_dev.privacy_scan_path(root, extra_terms=["secret-project"])
+        kinds = {item["kind"] for item in issues}
+        assert_true("private_term" in kinds, json.dumps(issues))
+        assert_true("runtime_directory" in kinds or "runtime_artifact" in kinds, json.dumps(issues))
+
+
+def test_cleanup_truncates_large_logs():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        autonomous_dev.ensure_initialized(root)
+        log = autonomous_dev.state_dir(root) / "runs" / "r1" / "codex.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("x" * 5000, encoding="utf-8")
+        config = autonomous_dev.default_config(root)
+        config["retention"]["maxLogBytes"] = 1024
+        result = autonomous_dev.cleanup_artifacts(root, config)
+        assert_true(str(log) in result["truncatedLogs"], json.dumps(result))
+        assert_true(log.stat().st_size < 1400, str(log.stat().st_size))
+
+
+def test_retrofit_queue_prompts_adds_guard_once():
+    state = autonomous_dev.default_state()
+    state["queue"].append(autonomous_dev.make_task("old", "Old task", "Do the old work."))
+    first = autonomous_dev.retrofit_queue_prompts(state)
+    second = autonomous_dev.retrofit_queue_prompts(state)
+    prompt = state["queue"][0]["prompt"]
+    assert_true(first == 1, repr(first))
+    assert_true(second == 0, repr(second))
+    assert_true(prompt.count(autonomous_dev.PROMPT_GUARD_MARKER) == 1, prompt)
+    assert_true("Do not restart, reopen, reinstall, replace, or reimplement Codex" in prompt, prompt)
+
+
+def test_retrofit_queue_prompts_skips_terminal_tasks():
+    state = autonomous_dev.default_state()
+    verified = autonomous_dev.make_task("done", "Done task", "Already finished.")
+    verified["status"] = "verified"
+    ready = autonomous_dev.make_task("ready", "Ready task", "Still queued.")
+    state["queue"] = [verified, ready]
+    updated = autonomous_dev.retrofit_queue_prompts(state)
+    assert_true(updated == 1, repr(updated))
+    assert_true(autonomous_dev.PROMPT_GUARD_MARKER not in state["queue"][0]["prompt"], state["queue"][0]["prompt"])
+    assert_true(autonomous_dev.PROMPT_GUARD_MARKER in state["queue"][1]["prompt"], state["queue"][1]["prompt"])
+
+
 def main():
     tests = [
         test_wrapped_codex_command_is_hardened,
         test_global_config_text_is_hardened_and_idempotent,
         test_harden_global_writes_backup_and_config,
         test_parse_json_array_or_empty_returns_structured_list,
+        test_default_config_has_lightweight_resource_and_privacy_guards,
+        test_worker_prompt_forbids_network_hallucination_recovery,
+        test_privacy_scan_flags_private_paths_and_runtime_state,
+        test_cleanup_truncates_large_logs,
+        test_retrofit_queue_prompts_adds_guard_once,
+        test_retrofit_queue_prompts_skips_terminal_tasks,
     ]
     for test in tests:
         test()

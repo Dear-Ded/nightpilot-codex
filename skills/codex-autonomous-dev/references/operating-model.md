@@ -58,6 +58,15 @@ Classify failures:
 - `timeout`: task exceeded budget. Retry once with smaller scope or park.
 - `command_failed`: implementation or test failure. Let Codex repair within attempt budget.
 
+Network failures have a strict recovery boundary:
+
+- Retry the activity with bounded backoff and jitter.
+- Use existing project-configured mirrors or caches if already present.
+- Park the affected task when connectivity or external service access is required.
+- Continue independent local tasks.
+- Do not edit OS DNS, proxy, firewall, VPN, router, or network adapter settings.
+- Do not restart, reopen, reinstall, replace, or reimplement Codex.
+
 ## Permission Hardening
 
 Use `harden-project` to normalize the current project's controller command. It must handle direct
@@ -96,6 +105,22 @@ Rules:
 - Keep exact source of truth in files; summaries are navigation aids, not replacements for project state.
 - If auth or network failures appear in conversation, tag them as blockers so unrelated tasks can continue.
 
+## Resource And Retention Policy
+
+Long-running development must not become a resource leak.
+
+Defaults:
+
+- Run one Codex implementation worker at a time unless the project explicitly opts into more.
+- Pause when free memory or disk space falls below configured thresholds.
+- Keep run logs and artifacts under `.codex-autonomous/`, which is ignored by Git.
+- Truncate large logs to the configured tail size.
+- Remove old run directories by count and age.
+- Run `privacy-scan --fail` before publishing a plugin package or public repository update.
+
+This follows mature workflow-runner practice: durable state is retained, but raw logs, caches, and
+intermediate artifacts have bounded retention.
+
 ## Verification
 
 Always record:
@@ -128,6 +153,7 @@ In aggressive autonomy, the worker should solve local problems before blocking:
 - Search current documentation when needed.
 - Use browser or computer-use tools when available and when they are the practical non-destructive path.
 - Retry network and command failures with smaller scoped alternatives before parking the task.
+- Keep network recovery boring: retry/backoff/park; never rewrite system networking or Codex.
 - Stop only for external account authorization, payment, missing secrets, destructive deletion/reset, or resource pressure.
 
 ## Status Report

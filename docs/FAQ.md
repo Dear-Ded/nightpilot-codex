@@ -2,7 +2,8 @@
 
 ## Is NightPilot a replacement for Codex?
 
-No. NightPilot is an operating layer around Codex. It helps Codex run long development workflows with queues, retries, verification, and handoffs.
+No. NightPilot is an operating layer around Codex. It helps Codex run long development workflows
+with queues, retries, verification, resource guards, and handoffs.
 
 ## Can it make Codex run forever without any human input?
 
@@ -25,31 +26,52 @@ NightPilot cannot bypass:
 - platform outages;
 - irreversible production publish decisions.
 
-## Why does it use worktrees?
+## What happens when the network fails?
 
-Worktrees let each implementation task run in its own branch-scoped directory. This lowers the chance that one autonomous task damages the main working tree or collides with another task.
+NightPilot classifies the failure, uses bounded backoff and jitter, retries when safe, and parks
+only the affected task if needed.
 
-## Will it commit or push automatically?
+It must not:
 
-No, not by default. The operating policy avoids staging, committing, pushing, deleting, resetting, publishing, or paying unless the user explicitly asks or project policy allows it.
-
-## Why does a task sometimes become `needs_verification`?
-
-Because NightPilot refuses to claim an implementation task is verified without evidence. If code changed and no suitable test or verification command ran, the honest status is `needs_verification`.
+- rewrite DNS, proxy, firewall, VPN, router, or adapter settings;
+- restart or reopen the parent Codex app;
+- reinstall Codex;
+- create or rewrite a replacement Codex.
 
 ## Can it work with old Codex conversations?
 
-It can help on the next user turn if the old conversation receives an explicit invocation:
+Yes, if the old conversation receives an explicit invocation:
 
 ```text
-使用 $codex-autonomous-dev，也就是 NightPilot / 夜航员。进入全自动无人开发模式，接管当前项目，目标是：<目标>。如果没有自动加载 skill，请直接运行 NightPilot 控制器的 init、harden-global、harden-project、adopt-workflow、audit-permissions，然后开始 run-loop。
+使用 NightPilot / 夜航员（$codex-autonomous-dev）接管当前项目，进入全自动无人开发模式。目标是：<目标>。请直接执行，不要只给步骤。
 ```
+
+If the skill loads, Codex should run `activate`. If not, the invocation still gives enough product
+intent for Codex to locate the installed controller or use the user-level skill fallback.
 
 It cannot mutate a model turn that is already in progress.
 
-## Why not make it an MCP server?
+## Why does it use worktrees?
 
-The current version is a plugin plus skill plus local controller. That is enough for reusable project takeover and durable local state. An MCP server could be added later for deeper UI integration, but the core reliability model does not require it.
+Worktrees let each implementation task run in its own branch-scoped directory. This lowers the
+chance that one autonomous task damages the main working tree or collides with another task.
+
+## Will it commit or push automatically?
+
+No, not by default. The operating policy avoids staging, committing, pushing, deleting, resetting,
+publishing, or paying unless the user explicitly asks or project policy allows it.
+
+## Why does a task sometimes become `needs_verification`?
+
+Because NightPilot refuses to claim an implementation task is verified without evidence. If code
+changed and no suitable test or verification command ran, the honest status is
+`needs_verification`.
+
+## Why not make it a heavy daemon or MCP server?
+
+The current version is a plugin plus skill plus local controller. That is enough for reusable
+project takeover and durable local state. A deeper service can be added later, but the core
+reliability model does not require it.
 
 ## Where is the state stored?
 
@@ -63,7 +85,9 @@ This makes the workflow resumable from files instead of chat memory.
 
 ## Is it safe to run in any project?
 
-It is designed to be cautious around destructive actions. Still, autonomous coding can modify files. For important repositories, keep backups and use Git. NightPilot defaults to worktree isolation when the project is a Git repository.
+It is designed to be cautious around destructive actions. Still, autonomous coding can modify
+files. For important repositories, keep backups and use Git. NightPilot defaults to worktree
+isolation when the project is a Git repository.
 
 ## What is the difference between `harden-project` and `harden-global`?
 

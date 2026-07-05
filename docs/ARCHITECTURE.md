@@ -1,6 +1,7 @@
 # Architecture
 
-NightPilot is a thin autonomous operating layer around Codex. It stores durable state locally, launches Codex workers one task at a time, and records verification evidence before marking tasks complete.
+NightPilot is a thin autonomous operating layer around Codex. It keeps the workflow local,
+inspectable, and recoverable.
 
 ## Components
 
@@ -12,37 +13,35 @@ NightPilot plugin
   scripts/autonomous_dev_selftest.py
 ```
 
-### Skill
+## Skill
 
-The skill is the activation and operating policy. It tells Codex when to use NightPilot, how to resolve the controller script, and what to do when the user asks for long-running or unattended work.
+The skill defines activation policy:
 
-Primary triggers:
+- broad Chinese and English long-running-development triggers;
+- one-sentence old conversation takeover;
+- direct-start workflow;
+- Codex controller resolution;
+- safety boundaries and forbidden recovery actions.
 
-- `NightPilot`
-- `夜航员`
-- `$codex-autonomous-dev`
-- `全自动`
-- `无人`
-- `目标模式`
-- `overnight`
-- `hands-off`
-- `long-running`
+## Controller
 
-### Controller
+`scripts/autonomous_dev.py` owns deterministic local operations:
 
-`scripts/autonomous_dev.py` is the deterministic controller. It owns:
-
-- project initialization;
-- project and global hardening;
+- `activate` for low-cost takeover;
+- `retrofit-state` for old-loop prompt guard injection;
+- `harden-project` and `harden-global`;
 - task queue creation;
-- run loop;
-- worktree preparation;
+- run loop and one-task execution;
+- Git worktree preparation;
 - subprocess execution;
 - failure classification;
-- verification result recording;
-- status and context handoff exports.
+- verification evidence recording;
+- context compacting and handoff export;
+- resource checks;
+- retention cleanup;
+- privacy scan.
 
-### State Directory
+## State Directory
 
 Each target project gets:
 
@@ -51,10 +50,11 @@ Each target project gets:
   config.json
   state.json
   runs/
-  logs/
+  handoffs/
 ```
 
-`state.json` is the primary recovery source. The active chat is not treated as the system of record.
+`state.json` is the recovery source of truth. Chat history is useful context, not the system of
+record.
 
 ## Task Lifecycle
 
@@ -67,56 +67,44 @@ ready -> running -> blocked_worktree
 ready -> running -> failed
 ```
 
-Implementation tasks only become `verified` when verification evidence exists. If a task changes code and no verification runs, the task becomes `needs_verification`.
+Implementation tasks only become `verified` when verification evidence exists.
 
 ## Failure Classification
-
-NightPilot classifies failures into categories so one problem does not stop the whole run:
 
 | Category | Meaning | Behavior |
 | --- | --- | --- |
 | `auth_required` | Login, OAuth, token, 401/403, missing credentials | Park the task and continue unrelated work. |
-| `network_transient` | DNS, timeout, rate limit, connection reset | Retry with backoff. |
+| `network_transient` | DNS, timeout, rate limit, connection reset | Retry with bounded backoff and jitter. |
 | `worktree_conflict` | Dirty tree, merge conflict, branch conflict | Stop that task for review. |
 | `timeout` | Worker exceeded budget | Retry with smaller scope or park. |
-| `resource_pressure` | Low memory or system pressure | Pause instead of risking machine instability. |
+| `resource_pressure` | Low memory, low disk, or too many workers | Pause instead of risking device instability. |
 | `command_failed` | Test or implementation failure | Allow repair attempts within the attempt budget. |
+
+Network recovery is intentionally narrow: retry, backoff, park, and continue independent work. It
+must not edit OS DNS/proxy/firewall/VPN/router settings, restart or reinstall Codex, reopen the
+parent Codex app, or create a replacement Codex runtime.
 
 ## Worktree Strategy
 
 For Git repositories, NightPilot defaults to Git worktrees:
 
-1. Create branch `auto/<task-id>`.
-2. Create a sibling worktree under `../<repo-name>-codex-worktrees/<task-id>/`.
-3. Run the Codex worker inside that worktree.
-4. Run verification inside that worktree.
-5. Do not merge automatically unless the user or project policy explicitly allows it.
-
-This keeps the primary working tree stable during long runs.
+1. create branch `auto/<task-id>`;
+2. create a sibling worktree under `../<repo-name>-codex-worktrees/<task-id>/`;
+3. run the Codex worker inside that worktree;
+4. run verification inside that worktree;
+5. do not merge automatically unless the user or project policy explicitly allows it.
 
 ## Permission Hardening
 
-NightPilot has two hardening levels:
-
-### Project Hardening
-
-`harden-project` normalizes the controller's Codex command. It handles direct and wrapped commands such as:
-
-```text
-codex exec ...
-cmd /c codex exec ...
-```
-
-It adds unattended approval and sandbox flags where appropriate:
+`harden-project` normalizes the controller's child Codex command. It adds non-interactive approval
+and sandbox flags where supported:
 
 ```text
 --ask-for-approval never
 -s danger-full-access
 ```
 
-### Global Hardening
-
-`harden-global` updates Codex config for future sessions:
+`harden-global` updates future Codex defaults:
 
 ```toml
 approval_policy = "never"
@@ -125,42 +113,25 @@ sandbox_mode = "danger-full-access"
 
 This cannot change a Codex turn that is already running.
 
-## Verification Policy
+## Resource And Retention Model
 
-NightPilot records:
+NightPilot stays lightweight:
 
-- command;
-- working directory;
-- exit code;
-- duration;
-- stdout/stderr tail;
-- log path.
-
-Recommended verification ladder:
-
-1. Syntax or import checks.
-2. Focused unit tests.
-3. Smoke tests for changed surfaces.
-4. Full acceptance checks for release-significant changes.
-
-## Context Management
-
-Long conversations degrade. NightPilot provides:
-
-- `log-turn` for requirements, decisions, blockers, and next actions;
-- `compact-context` for rolling summaries;
-- `recall-context` for project status recovery;
-- `export-context-handoff` for switching threads;
-- `export-handoffs --only-ready` for sub-task handoff prompts.
+- JSON state files instead of a database;
+- ordinary subprocesses instead of a resident daemon;
+- one implementation worker by default;
+- memory, disk, and active-worker checks;
+- bounded run directory retention;
+- log tail truncation;
+- release privacy scanning.
 
 ## Design Principle
 
-NightPilot is intentionally local and inspectable:
+Borrow mature workflow patterns without importing their weight:
 
-- State is JSON files.
-- Logs are files.
-- Workers are normal `codex exec` commands.
-- Verification is ordinary shell commands.
-- Git branches and worktrees are visible.
-
-This keeps the workflow understandable and recoverable.
+- durable state from workflow engines;
+- retryable activities instead of whole-mission restarts;
+- visible task queues;
+- conservative concurrency;
+- bounded cache/log retention;
+- privacy review before release.

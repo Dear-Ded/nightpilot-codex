@@ -12,6 +12,10 @@ htmlcov/
 # NightPilot runtime state from target projects
 .codex-autonomous/
 *-codex-worktrees/
+.npm-cache/
+.playwright-mcp/
+.automation-state/
+*.log
 
 # Local packages
 dist/

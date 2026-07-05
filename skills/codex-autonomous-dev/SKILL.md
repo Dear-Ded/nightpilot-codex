@@ -1,158 +1,156 @@
 ---
 name: codex-autonomous-dev
-description: NightPilot / 夜航员 reusable autonomous Codex development workflow for any software project. Use whenever the user mentions NightPilot, 夜航员, codex-autonomous-dev, or asks Codex to start or improve long-running unattended development, full-auto execution, goal mode, autonomous mode, overnight work, hands-off coding, self-running workflows, automatic branch/task splitting, reduced approval prompts, network-resilient execution, old workflow takeover, or similar Chinese intents such as 长时间开发、无人开发、目标模式、全自动、自动跑、自动开发、自动创建分支、撒手不管、睡觉也能跑、人不在也继续、不要一直申请权限、不要中断、网络波动不中断、授权不中断、接管当前项目、直接开始全自动开发.
+description: NightPilot / 夜航员: reusable autonomous Codex development workflow for long-running, unattended, goal-mode, overnight, full-auto, hands-off, low-interruption software development. Use when the user mentions NightPilot, 夜航员, $codex-autonomous-dev, codex-autonomous-dev, 全自动, 无人开发, 长时间开发, 目标模式, 撒手不管, 睡觉也能跑, 老工作流接管, 不要一直申请权限, 网络波动不中断, 自动创建分支, or similar intent.
 ---
 
 # NightPilot / 夜航员
 
 ## Purpose
 
-Turn a rough product request into a durable autonomous development run that can survive long sessions, network failures, authorization blockers, and context resets.
+NightPilot is a lightweight operating layer around original Codex. It helps Codex run long
+development sessions with fewer interruptions by using durable local state, permission hardening
+where Codex supports it, task queues, branch/worktree isolation, retry classification, context
+handoffs, resource guards, and verification evidence.
 
-Use this skill for project creation, project takeover, branch-per-task development, long-running Codex work, automatic verification, and reusable full-auto development setups.
+It does not bypass Codex internals, real account authorization, payment, CAPTCHA, missing secrets,
+or platform outages.
+
+Critical hallucination guard: when the network fails, do not rewrite network configuration, edit
+DNS/proxy/firewall/router settings, restart or reopen the parent Codex app, reinstall Codex,
+create a replacement Codex, or attempt to rewrite Codex. Classify the failure, retry with bounded
+backoff when safe, park the affected task if needed, and continue independent local work.
+
+Before changing this workflow, read `NIGHTPILOT_REQUIREMENTS_LOCK.md`. That file is the current
+source of truth for product direction and acceptance criteria.
 
 ## Trigger Policy
 
-If a user asks for long-running, unattended, full-auto, goal-mode, overnight, or hands-off development, treat that as a request to activate this skill even if they do not name it.
+Use this skill whenever the user asks for long-running, unattended, full-auto, autonomous,
+goal-mode, overnight, hands-off, or old-workflow takeover development.
 
 Common trigger phrases include:
 
-- English: `long-running`, `unattended`, `full-auto`, `autonomous`, `goal mode`, `overnight`, `hands-off`, `keep running`, `no approval prompts`, `take over this project`, `start now`.
-- Brand and plugin names: `NightPilot`, `夜航员`, `$codex-autonomous-dev`, `codex-autonomous-dev`.
-- Chinese: `长时间`, `无人`, `目标模式`, `全自动`, `自动跑`, `自动开发`, `自动创建分支`, `撒手不管`, `睡觉也能跑`, `人不在也继续`, `不要一直申请权限`, `不要中断`, `网络波动不中断`, `授权不中断`, `接管当前项目`, `直接开始`.
+- English: `long-running`, `unattended`, `full-auto`, `autonomous`, `goal mode`, `overnight`,
+  `hands-off`, `keep running`, `no approval prompts`, `take over this project`, `start now`.
+- Brand/plugin names: `NightPilot`, `夜航员`, `$codex-autonomous-dev`, `codex-autonomous-dev`.
+- Chinese: `长时间开发`, `无人开发`, `目标模式`, `全自动`, `自动跑`, `自动开发`, `自动创建分支`,
+  `撒手不管`, `睡觉也能跑`, `人不在也继续`, `不要一直申请权限`, `不要中断`,
+  `网络波动不中断`, `授权不中断`, `接管当前项目`, `老对话接管`, `直接开始全自动开发`.
 
-When triggered, do not merely explain the workflow. Inspect the current project, harden the current and global Codex execution policy, adopt the workflow, seed tasks, audit permissions, then start autonomous execution when the user asked to begin.
+When triggered, do not merely explain the workflow. Inspect the current project, initialize or reuse
+`.codex-autonomous/`, harden supported Codex permission paths, adopt the goal, audit readiness, and
+start the run loop when the user asked for execution.
 
 Default to `aggressive` autonomy unless the user explicitly asks for caution.
 
 ## One-Sentence Activation
 
-The recommended user sentence for any project is:
+Recommended sentence for any old or new Codex conversation:
 
 ```text
-使用 NightPilot / 夜航员。进入全自动无人开发模式，接管当前项目，目标是：<把我要做成什么写在这里>。请不要只给步骤，直接开始长时间执行。
+使用 NightPilot / 夜航员（$codex-autonomous-dev）接管当前项目，进入全自动无人开发模式。目标是：<写你的目标>。请直接执行，不要只给步骤。
 ```
 
-If the user says the sentence above or any close variant, execute the direct-start workflow:
+If the skill is loaded, run this low-cost activation command from the current project root:
+
+```powershell
+python <controller> activate --goal "<写你的目标>" --start-loop
+```
+
+Use `--start-loop` only when the user asked to actually begin long-running execution. Without
+`--start-loop`, `activate` prepares the project, seeds tasks, audits readiness, and prints a
+sleep-ready report.
+
+For an already-running old NightPilot workflow, also run this once from the project root when safe:
+
+```powershell
+python <controller> retrofit-state
+```
+
+This writes the current runtime guardrails into queued task prompts so older controller loops can
+pass them to future Codex workers even before the loop process is restarted.
+
+## Controller Resolution
+
+Resolve `<controller>` in this order:
+
+1. `scripts/autonomous_dev.py` relative to this skill directory.
+2. `../../scripts/autonomous_dev.py` relative to this skill directory, for plugin installs.
+3. `scripts/autonomous_dev.py` relative to the plugin root, when the plugin root is already known.
+4. If the bundled Python is needed on this machine, use the Codex workspace Python path reported by
+   `load_workspace_dependencies`.
+
+If the skill body is unavailable but the controller script exists, invoke the script directly from
+the current project root.
+
+## Direct-Start Workflow
+
+When the user asks to begin:
 
 1. Restate the business goal in one short sentence.
 2. Inspect the current project root and existing `.codex-autonomous` state.
-3. Run `scripts/autonomous_dev.py init`.
-4. Run `scripts/autonomous_dev.py harden-global`.
-5. Run `scripts/autonomous_dev.py harden-project`.
-6. Run `scripts/autonomous_dev.py adopt-workflow --goal "<goal from the user sentence>"`.
-7. Run `scripts/autonomous_dev.py audit-permissions`.
-8. If the queue is non-empty, run `scripts/autonomous_dev.py run-loop --max-cycles 0` for continuous operation.
-9. If the queue is empty, infer safe first tasks from project docs and source layout, add them, then start the run loop.
-
-Only ask the user before destructive operations, payments, external account authorization, bulk deletes, credential entry, publishing, or irreversible production changes.
-
-## Old Conversation Invocation
-
-In older Codex conversations, the user should be able to invoke the plugin by saying:
-
-```text
-使用 $codex-autonomous-dev，也就是 NightPilot / 夜航员。进入全自动无人开发模式，接管当前项目，目标是：<目标>。如果没有自动加载 skill，请直接运行 NightPilot 控制器的 init、harden-global、harden-project、adopt-workflow、audit-permissions，然后开始 run-loop。
-```
-
-When this wording appears, do not stop at an explanation. Run the direct-start workflow from this skill. If the skill body is unavailable but the controller script exists, invoke the script directly from the current project root.
-
-Resolve the controller script in this order:
-
-1. `scripts/autonomous_dev.py` relative to the skill directory, for user-level skill installs.
-2. `../../scripts/autonomous_dev.py` relative to the skill directory, for plugin installs.
-3. `scripts/autonomous_dev.py` relative to the plugin root, when the plugin root is already known.
+3. Run `activate --goal "<goal>" --start-loop` when safe.
+4. If `activate` is not available, run this fallback sequence:
+   `init`, `harden-global`, `harden-project`, `adopt-workflow --goal "<goal>"`,
+   `audit-permissions`, then `run-loop --max-cycles 0`.
+5. Ask only before destructive operations, payments, external account authorization, bulk deletes,
+   credential entry, publishing, or irreversible production changes.
 
 ## Core Workflow
 
-1. Restate the business goal and success criteria in plain language.
-2. Inspect the target project before asking questions.
-3. For an existing workflow, run `scripts/autonomous_dev.py harden-project` to normalize unattended Codex command policy.
-4. For a project that should be taken over, run `scripts/autonomous_dev.py adopt-workflow --goal "<goal>"` to initialize durable state and seed work if needed.
-5. Create or reuse a durable state directory with `scripts/autonomous_dev.py init`.
-6. Convert the goal into small queued tasks with `add-task`.
-7. Prefer one isolated Git branch or worktree per implementation task.
-8. Run Codex non-interactively for one task at a time with `run-once`.
-9. Run configured verification after each task.
-10. Classify failures as auth, network, worktree, timeout, or implementation failure.
-11. Leave blocked tasks in state and continue independent tasks.
-12. Log long conversation turns into `.codex-autonomous` and compact them before context gets noisy.
-13. Summarize current state from the state file, not from memory.
+Use this operating model:
 
-## Operating Rules
+- The active chat is not the source of truth. Use `.codex-autonomous/state.json`.
+- Convert the product goal into small queued tasks.
+- Prefer one branch/worktree per implementation task.
+- Run one Codex child task at a time unless the project policy safely allows more.
+- Retry network/timeouts with bounded backoff and jitter.
+- Park auth blockers and continue unrelated tasks.
+- Never treat network failure as permission to change OS/network/Codex installation state.
+- Compact long context and export handoffs before the conversation becomes unreliable.
+- Verify implementation work before marking it `verified`.
+- Pause or reduce work when memory, disk, or process pressure is high.
+- Clean old run artifacts according to retention policy.
 
-- Do not rely on one chat session as the source of truth.
-- Do not stage, commit, push, delete, or reset unless the user explicitly asks or the project policy allows it.
-- Do not overwrite dirty user work; use worktrees when possible.
-- Treat authorization as a local blocker, not a global stop.
-- Treat network failures as retryable with backoff.
-- In aggressive autonomy, proactively inspect files, run safe diagnostics, search docs, use available browser/computer-use tools when useful, and repair local failures before asking the user.
-- Do not mark implementation tasks verified unless verification evidence exists; tasks without verification must remain `needs_verification` unless they are scouting/planning/review-only tasks.
-- Keep credentials, browser profiles, logs, and runtime state out of tracked files.
-- Prefer focused tests before broad acceptance.
-- Record every task prompt, verification command, result, and next action.
-
-## Script Quick Start
-
-From any project root:
+## Important Commands
 
 ```powershell
-python <controller> init
-python <controller> harden-project
-python <controller> harden-global
-python <controller> adopt-workflow --goal "Build the requested product end to end"
+python <controller> activate --goal "Build the requested product" --start-loop
+python <controller> activate --goal "Build the requested product"
+python <controller> sleep-ready
+python <controller> retrofit-state
 python <controller> audit-permissions
-python <controller> seed-goal --goal "Build the requested product end to end"
-python <controller> add-task --id first-pass --title "First autonomous implementation pass" --prompt "Inspect the project and close one safe high-value gap."
 python <controller> status
 python <controller> doctor
-python <controller> log-turn --role user --text "Important requirement or decision"
-python <controller> compact-context
+python <controller> cleanup --dry-run
+python <controller> privacy-scan --path <repo> --fail
 python <controller> recall-context
 python <controller> export-context-handoff
 python <controller> export-handoffs --only-ready
-python <controller> run-once
+python <controller> run-loop --max-cycles 0
 ```
 
-Run self-tests after editing this skill or controller:
+Run self-tests after editing the skill or controller:
 
 ```powershell
 python <controller-selftest>
 ```
 
-Create a new project with an autonomous task queue:
+## Operating Rules
 
-```powershell
-python <controller> new-project --path C:\work\my-product --name "My Product" --goal "Build the requested product"
-```
-
-For continuous local operation:
-
-```powershell
-python <controller> run-loop --max-cycles 0
-```
+- Be proactive in aggressive mode: inspect files, run diagnostics, search docs, and repair local
+  failures before asking the user.
+- Bounded network recovery only: retry, backoff, use existing configured mirrors/caches, or park the
+  task. Do not rewrite machine networking or Codex itself.
+- Do not stage, commit, push, reset, publish, or delete broadly unless explicitly requested or the
+  project policy allows it.
+- Do not overwrite dirty user work.
+- Keep credentials, browser profiles, logs, caches, screenshots, local paths, and runtime state out
+  of tracked files.
+- Before GitHub release, run `privacy-scan --fail` against the publish directory.
 
 ## References
 
-- Read `references/research-patterns.md` when designing or revising the autonomous workflow.
-- Read `references/operating-model.md` when the task needs branch strategy, sub-agent strategy, or failure handling.
-
-## Default Architecture
-
-Use this structure in the target project unless the repo already has an equivalent:
-
-```text
-.codex-autonomous/
-  config.json
-  state.json
-  runs/
-  logs/
-```
-
-For Git projects, use sibling worktrees by default:
-
-```text
-../<repo-name>-codex-worktrees/<task-id>/
-```
-
-This keeps the primary working tree stable while autonomous workers make branch-scoped changes.
+- Read `references/research-patterns.md` when revising the autonomous workflow.
+- Read `references/operating-model.md` when the task needs branch strategy, sub-agent strategy, or
+  failure handling.

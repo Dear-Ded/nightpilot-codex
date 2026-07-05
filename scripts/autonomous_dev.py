@@ -3,6 +3,7 @@ import argparse
 import ctypes
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -14,6 +15,8 @@ from pathlib import Path
 
 STATE_VERSION = "codex-autonomous-state/v1"
 CONFIG_VERSION = "codex-autonomous-config/v1"
+DEFAULT_MAX_LOG_BYTES = 2 * 1024 * 1024
+PROMPT_GUARD_MARKER = "[NightPilot runtime guard v2]"
 
 
 def utcnow():
@@ -25,6 +28,9 @@ def project_root():
 
 
 def state_dir(root):
+    override = os.environ.get("CODEX_AUTONOMOUS_STATE_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
     return root / ".codex-autonomous"
 
 
@@ -94,15 +100,29 @@ def default_config(root):
             "baseDelaySeconds": 120,
             "maxDelaySeconds": 1800
         },
+        "retention": {
+            "maxRuns": 80,
+            "maxRunAgeDays": 14,
+            "maxLogBytes": DEFAULT_MAX_LOG_BYTES
+        },
         "resourceGuard": {
             "enabled": True,
             "minFreeMemoryMb": 1536,
+            "minFreeDiskMb": 2048,
+            "maxActiveCodexExec": 1,
             "lowResourceDelaySeconds": 300
         },
         "safety": {
             "autoCommit": False,
             "autoPush": False,
-            "allowMainWorktree": False
+            "allowMainWorktree": False,
+            "privacyScanBeforePublish": True,
+            "forbiddenRecoveryActions": [
+                "Do not change OS DNS, proxy, firewall, VPN, router, or network adapter settings.",
+                "Do not restart, reopen, reinstall, or replace the parent Codex app.",
+                "Do not write a new Codex, clone Codex behavior, or build a replacement agent runtime.",
+                "Do not treat transient network failure as permission to make broad system changes."
+            ]
         }
     }
 
@@ -191,6 +211,24 @@ def normalize_unattended_config(config):
     config["autonomy"].setdefault("level", "aggressive")
     config["autonomy"].setdefault("operateComputerWhenUseful", True)
     config["autonomy"].setdefault("solveLocallyBeforeBlocking", True)
+    config.setdefault("retention", {})
+    config["retention"].setdefault("maxRuns", 80)
+    config["retention"].setdefault("maxRunAgeDays", 14)
+    config["retention"].setdefault("maxLogBytes", DEFAULT_MAX_LOG_BYTES)
+    config.setdefault("resourceGuard", {})
+    config["resourceGuard"].setdefault("enabled", True)
+    config["resourceGuard"].setdefault("minFreeMemoryMb", 1536)
+    config["resourceGuard"].setdefault("minFreeDiskMb", 2048)
+    config["resourceGuard"].setdefault("maxActiveCodexExec", 1)
+    config["resourceGuard"].setdefault("lowResourceDelaySeconds", 300)
+    config.setdefault("safety", {})
+    config["safety"].setdefault("privacyScanBeforePublish", True)
+    config["safety"].setdefault("forbiddenRecoveryActions", [
+        "Do not change OS DNS, proxy, firewall, VPN, router, or network adapter settings.",
+        "Do not restart, reopen, reinstall, or replace the parent Codex app.",
+        "Do not write a new Codex, clone Codex behavior, or build a replacement agent runtime.",
+        "Do not treat transient network failure as permission to make broad system changes.",
+    ])
     return config
 
 
@@ -256,9 +294,28 @@ def merge_dict(base, override):
     return result
 
 
-def run_cmd(command, cwd, timeout, stdin=None, log_path=None):
+def truncate_file_tail(path, max_bytes=DEFAULT_MAX_LOG_BYTES):
+    path = Path(path)
+    if not path.exists() or max_bytes <= 0:
+        return
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return
+    if size <= max_bytes:
+        return
+    keep = max(1024, int(max_bytes) - 256)
+    with open(path, "rb") as handle:
+        handle.seek(max(0, size - keep))
+        tail = handle.read()
+    marker = f"[NightPilot truncated log from {size} bytes to last {len(tail)} bytes]\n".encode("utf-8")
+    path.write_bytes(marker + tail)
+
+
+def run_cmd(command, cwd, timeout, stdin=None, log_path=None, max_log_bytes=DEFAULT_MAX_LOG_BYTES):
     started = time.time()
     actual = list(command)
+    cwd_path = Path(cwd).resolve()
     if os.name == "nt" and actual:
         name = actual[0].lower()
         if not name.endswith((".exe", ".cmd", ".bat")) and name in ("codex", "npm", "npx"):
@@ -273,6 +330,10 @@ def run_cmd(command, cwd, timeout, stdin=None, log_path=None):
         env = os.environ.copy()
         env.setdefault("PYTHONUTF8", "1")
         env.setdefault("PYTHONIOENCODING", "utf-8")
+        env.setdefault(
+            "npm_config_cache",
+            str(state_dir(cwd_path) / "npm-cache"),
+        )
         proc = subprocess.run(
             popen_command,
             input=stdin,
@@ -328,6 +389,8 @@ def run_cmd(command, cwd, timeout, stdin=None, log_path=None):
     finally:
         if log_handle:
             log_handle.close()
+        if log_path:
+            truncate_file_tail(log_path, max_log_bytes)
 
 
 def classify(result):
@@ -370,7 +433,44 @@ def available_memory_mb():
         return None
 
 
-def resource_block(config):
+def available_disk_mb(path):
+    try:
+        usage = shutil.disk_usage(str(Path(path).resolve()))
+        return int(usage.free / 1024 / 1024)
+    except OSError:
+        return None
+
+
+def active_codex_exec_count(root, exclude_pid=None):
+    exclude_pid = int(exclude_pid or os.getpid())
+    if os.name == "nt":
+        result = run_cmd([
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            (
+                "Get-CimInstance Win32_Process | "
+                f"Where-Object {{ $_.ProcessId -ne {exclude_pid} -and $_.Name -match 'codex|python' -and $_.CommandLine -match 'codex(\\.exe|\\.cmd)? .*exec|autonomous_dev\\.py run-loop|autonomous_dev\\.py run-once' }} | "
+                "Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Depth 4"
+            ),
+        ], root, 60)
+        return len(parse_json_array_or_empty(result.get("stdout", "")))
+    result = run_cmd(["ps", "-eo", "pid,args"], root, 60)
+    if not result["ok"]:
+        return 0
+    count = 0
+    for line in result["stdout"].splitlines():
+        stripped = line.strip()
+        if not re.search(r"codex .*exec|autonomous_dev\.py (run-loop|run-once)", stripped):
+            continue
+        if stripped.startswith(str(exclude_pid)):
+            continue
+        count += 1
+    return count
+
+
+def resource_block(config, root=None):
+    root = Path(root).resolve() if root else project_root()
     guard = config.get("resourceGuard", {})
     if not guard.get("enabled", True):
         return None
@@ -383,6 +483,25 @@ def resource_block(config):
             "minFreeMemoryMb": min_free,
             "delaySeconds": int(guard.get("lowResourceDelaySeconds", 300)),
         }
+    disk_mb = available_disk_mb(root)
+    min_disk = int(guard.get("minFreeDiskMb", 2048))
+    if disk_mb is not None and disk_mb < min_disk:
+        return {
+            "category": "resource_pressure",
+            "freeDiskMb": disk_mb,
+            "minFreeDiskMb": min_disk,
+            "delaySeconds": int(guard.get("lowResourceDelaySeconds", 300)),
+        }
+    max_active = int(guard.get("maxActiveCodexExec", 1))
+    if max_active > 0:
+        active = active_codex_exec_count(root)
+        if active >= max_active:
+            return {
+                "category": "resource_pressure",
+                "activeCodexExec": active,
+                "maxActiveCodexExec": max_active,
+                "delaySeconds": int(guard.get("lowResourceDelaySeconds", 300)),
+            }
     return None
 
 
@@ -444,13 +563,41 @@ def add_task_to_state(state, task):
     state["queue"].append(task)
 
 
+def runtime_guard_text():
+    return "\n".join([
+        PROMPT_GUARD_MARKER,
+        "Operational guardrails:",
+        "- Network failures must be handled by classification, bounded backoff, retry, parking the affected task, or continuing independent local work.",
+        "- Do not change OS DNS, proxy, firewall, VPN, router, or network adapter settings.",
+        "- Do not restart, reopen, reinstall, replace, or reimplement Codex.",
+        "- Do not build a replacement Codex or a new agent runtime as a recovery strategy.",
+        "- Keep the workflow lightweight; do not add databases, daemons, or unbounded parallel workers unless explicitly requested.",
+        "- Respect resource pressure; pause or reduce scope instead of forcing the device into instability.",
+    ])
+
+
+def retrofit_queue_prompts(state):
+    updated = 0
+    guard = runtime_guard_text()
+    for task in state.get("queue", []):
+        if task.get("status") in ("verified", "failed", "blocked_auth", "blocked_worktree"):
+            continue
+        prompt = task.get("prompt") or ""
+        if PROMPT_GUARD_MARKER in prompt:
+            continue
+        task["prompt"] = f"{guard}\n\nOriginal task:\n{prompt}"
+        task["updatedAt"] = utcnow()
+        updated += 1
+    return updated
+
+
 def goal_tasks(goal, max_attempts=3):
     goal_text = goal.strip()
     return [
         make_task(
             "scout-context",
             "Scout current project context",
-            "Inspect the repository, identify product goal, architecture, existing tests, dirty worktree boundaries, and top automation risks. Do not edit files; write findings in the final response.",
+            "Inspect the repository, identify product goal, architecture, existing tests, dirty worktree boundaries, and top automation risks. Do not edit files. Do not change network or Codex installation state. Write findings in the final response.",
             [],
             max_attempts,
         ),
@@ -471,14 +618,14 @@ def goal_tasks(goal, max_attempts=3):
         make_task(
             "verify-contracts",
             "Verify contracts and tests",
-            "Run focused verification for the implemented slice, repair failures within scope, and record any blocked external dependency.",
+            "Run focused verification for the implemented slice, repair failures within scope, and record any blocked external dependency. If network fails, classify and retry or park the task; do not change OS network settings or Codex itself.",
             [],
             max_attempts,
         ),
         make_task(
             "review-release-hygiene",
             "Review release hygiene",
-            "Review the branch/worktree for secrets, runtime artifacts, private paths, accidental broad edits, missing tests, and user-facing contract drift. Do not commit automatically.",
+            "Review the branch/worktree for secrets, runtime artifacts, private paths, accidental broad edits, missing tests, user-facing contract drift, and forbidden recovery behavior. Do not commit automatically.",
             [],
             max_attempts,
         ),
@@ -491,6 +638,7 @@ def seed_goal(args):
     state = load_state(root)
     for task in goal_tasks(args.goal, args.max_attempts):
         add_task_to_state(state, task)
+    retrofit_queue_prompts(state)
     save_state(root, state)
     print(f"seeded {len(goal_tasks(args.goal, args.max_attempts))} tasks")
 
@@ -523,6 +671,7 @@ def new_project(args):
     if not state["queue"]:
         for task in goal_tasks(args.goal, args.max_attempts):
             add_task_to_state(state, task)
+        retrofit_queue_prompts(state)
         save_state(target, state)
     print(json.dumps({"project": str(target), "state": str(state_file(target)), "tasks": len(state["queue"])}, ensure_ascii=True, indent=2))
 
@@ -574,6 +723,7 @@ def adopt_workflow(args):
                 continue
             add_task_to_state(state, task)
             seeded += 1
+        retrofitted = retrofit_queue_prompts(state)
         state["conversation"]["turns"].append({
             "id": f"turn-{len(state['conversation']['turns']) + 1}",
             "at": utcnow(),
@@ -585,11 +735,16 @@ def adopt_workflow(args):
         })
         rebuild_conversation_indexes(state["conversation"])
         save_state(root, state)
+    else:
+        retrofitted = retrofit_queue_prompts(state)
+        if retrofitted:
+            save_state(root, state)
     print(json.dumps({
         "project": str(root),
         "state": str(state_file(root)),
         "config": str(config_file(root)),
         "seededTasks": seeded,
+        "retrofittedTasks": retrofitted,
         "queueSize": len(load_state(root)["queue"]),
         "codexCommand": load_config(root).get("codexCommand"),
         "autonomy": load_config(root).get("autonomy"),
@@ -598,8 +753,40 @@ def adopt_workflow(args):
     }, ensure_ascii=True, indent=2))
 
 
-def audit_permissions(args):
-    root = resolve_target_path(args.path)
+def active_exec_processes(root, exclude_pid=None):
+    exclude_pid = int(exclude_pid or os.getpid())
+    if os.name != "nt":
+        result = run_cmd(["ps", "-eo", "pid,args"], root, 60)
+        rows = []
+        for line in result.get("stdout", "").splitlines():
+            stripped = line.strip()
+            if not re.search(r"codex .*exec|autonomous_dev\.py (run-loop|run-once)", stripped):
+                continue
+            if stripped.startswith(str(exclude_pid)):
+                continue
+            rows.append({"line": stripped})
+        return rows
+    active = run_cmd([
+        "powershell",
+        "-NoProfile",
+        "-Command",
+        f"Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -ne {exclude_pid} -and $_.Name -match 'codex|python' -and $_.CommandLine -match 'autonomous_dev\\.py (run-loop|run-once)|codex .*exec|codex.exe.*exec|codex.cmd.*exec' }} | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Depth 4"
+    ], root, 60)
+    return parse_json_array_or_empty(active.get("stdout", ""))
+
+
+def resource_snapshot(root, config):
+    guard = config.get("resourceGuard", {})
+    return {
+        "guard": guard,
+        "freeMemoryMb": available_memory_mb(),
+        "freeDiskMb": available_disk_mb(root),
+        "activeCodexExec": active_codex_exec_count(root),
+        "blocked": resource_block(config, root),
+    }
+
+
+def build_permission_audit(root):
     ensure_initialized(root)
     config = load_config(root)
     doctor_result = run_cmd(["codex", "doctor", "--json"], root, 120)
@@ -610,12 +797,6 @@ def audit_permissions(args):
         except json.JSONDecodeError:
             doctor = {}
     sandbox = (((doctor.get("checks") or {}).get("sandbox.helpers") or {}).get("details") or {})
-    active = run_cmd([
-        "powershell",
-        "-NoProfile",
-        "-Command",
-        "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'autonomous_dev\\.py|codex .*exec|codex.exe.*exec|codex.cmd.*exec' } | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Depth 4"
-    ], root, 60)
     recommendations = []
     if sandbox.get("approval policy") and sandbox.get("approval policy") != "Never":
         recommendations.append("Ordinary Codex sessions still use approval prompts; run harden-global to make future sessions default to approval_policy=never.")
@@ -628,16 +809,26 @@ def audit_permissions(args):
     state = load_state(root)
     if not state.get("queue"):
         recommendations.append("Queue is empty; adopt-workflow --goal ... or add-task is required before unattended development can do work.")
-    print(json.dumps({
+    if resource_block(config, root):
+        recommendations.append("Resource guard is currently blocking work; wait, close heavy apps, or raise thresholds only if the device has safe headroom.")
+    return {
         "project": str(root),
         "projectCommand": config.get("codexCommand"),
         "projectAutonomy": config.get("autonomy"),
         "projectVerificationPolicy": config.get("verificationPolicy"),
+        "retention": config.get("retention"),
+        "resource": resource_snapshot(root, config),
         "ordinaryCodexSandbox": sandbox,
         "queueSize": len(state.get("queue", [])),
-        "activeExecProcesses": parse_json_array_or_empty(active.get("stdout", "")),
+        "activeExecProcesses": active_exec_processes(root),
+        "parentSessionLimit": "NightPilot can harden child Codex processes and future Codex defaults, but it cannot rewrite an already-running parent Codex session's approval policy.",
         "recommendations": recommendations,
-    }, ensure_ascii=True, indent=2))
+    }
+
+
+def audit_permissions(args):
+    root = resolve_target_path(args.path)
+    print(json.dumps(build_permission_audit(root), ensure_ascii=False, indent=2))
 
 
 def harden_global(args):
@@ -683,6 +874,7 @@ def build_prompt(root, task, workdir, config):
     status = git_status(workdir)
     verify = task.get("verification") or config.get("verification") or []
     autonomy = config.get("autonomy", {})
+    safety = config.get("safety", {})
     autonomy_level = autonomy.get("level", "aggressive")
     autonomy_rules = [
         f"Autonomy level: {autonomy_level}.",
@@ -693,16 +885,21 @@ def build_prompt(root, task, workdir, config):
         "Do not ask for confirmation for non-destructive local edits, tests, searches, or diagnostics.",
         "Only stop for real blockers: missing external account authorization, payment, destructive deletion/reset, or credentials that are not present.",
     ]
+    forbidden_recovery = safety.get("forbiddenRecoveryActions") or []
     return "\n".join([
         "You are an autonomous Codex implementation worker.",
         "",
         "Operate on one task only. Keep changes small, reviewable, and verified.",
         "Do not stage, commit, push, reset, or delete unrelated files unless explicitly requested.",
         "If auth is missing, stop only the auth-dependent part and report the exact requirement.",
-        "If the network fails, preserve state and make the task retryable.",
+        "If the network fails, preserve state, classify it as retryable when safe, use bounded backoff, and continue independent local work.",
+        "Never respond to network failure by changing OS/network settings, restarting/reinstalling Codex, reopening the parent Codex app, or creating/reimplementing Codex.",
         "",
         "Autonomy policy:",
         "\n".join(f"- {rule}" for rule in autonomy_rules),
+        "",
+        "Forbidden recovery actions:",
+        "\n".join(f"- {rule}" for rule in forbidden_recovery) if forbidden_recovery else "- none",
         "",
         f"Project root: {root}",
         f"Worker directory: {workdir}",
@@ -727,6 +924,8 @@ def retry_time(config, attempts):
     base = int(retry.get("baseDelaySeconds", 120))
     cap = int(retry.get("maxDelaySeconds", 1800))
     delay = min(cap, base * (2 ** max(0, attempts - 1)))
+    jitter = random.randint(0, max(1, min(30, delay // 10)))
+    delay = min(cap, delay + jitter)
     return (datetime.now(timezone.utc) + timedelta(seconds=delay)).replace(microsecond=0).isoformat()
 
 
@@ -1070,9 +1269,231 @@ def export_context_handoff(args):
     print(json.dumps({"handoff": str(out_file)}, ensure_ascii=True, indent=2))
 
 
+def cleanup_artifacts(root, config, dry_run=False):
+    base = state_dir(root).resolve()
+    runs = base / "runs"
+    retention = config.get("retention", {})
+    max_runs = int(retention.get("maxRuns", 80))
+    max_age_days = int(retention.get("maxRunAgeDays", 14))
+    max_log_bytes = int(retention.get("maxLogBytes", DEFAULT_MAX_LOG_BYTES))
+    removed = []
+    truncated = []
+    if runs.exists():
+        run_dirs = [item for item in runs.iterdir() if item.is_dir()]
+        run_dirs.sort(key=lambda item: item.stat().st_mtime, reverse=True)
+        cutoff = time.time() - (max_age_days * 86400)
+        for index, run_dir in enumerate(run_dirs):
+            too_many = max_runs >= 0 and index >= max_runs
+            too_old = max_age_days >= 0 and run_dir.stat().st_mtime < cutoff
+            if not (too_many or too_old):
+                continue
+            resolved = run_dir.resolve()
+            if base not in resolved.parents:
+                continue
+            removed.append(str(run_dir))
+            if not dry_run:
+                shutil.rmtree(run_dir, ignore_errors=True)
+    for log in base.rglob("*.log") if base.exists() else []:
+        try:
+            before = log.stat().st_size
+        except OSError:
+            continue
+        if before <= max_log_bytes:
+            continue
+        truncated.append(str(log))
+        if not dry_run:
+            truncate_file_tail(log, max_log_bytes)
+    return {"stateDir": str(base), "removedRuns": removed, "truncatedLogs": truncated, "dryRun": dry_run}
+
+
+def cleanup_cmd(args):
+    root = resolve_target_path(args.path)
+    ensure_initialized(root)
+    result = cleanup_artifacts(root, load_config(root), dry_run=args.dry_run)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def retrofit_state(args):
+    root = resolve_target_path(args.path)
+    ensure_initialized(root)
+    state = load_state(root)
+    updated = retrofit_queue_prompts(state)
+    if updated:
+        state["conversation"]["turns"].append({
+            "id": f"turn-{len(state['conversation']['turns']) + 1}",
+            "at": utcnow(),
+            "role": "system",
+            "text": "Retrofitted NightPilot runtime guard into queued task prompts for old workflow compatibility.",
+            "summary": "Retrofitted NightPilot runtime guard into queued task prompts for old workflow compatibility.",
+            "tags": ["decision", "next_action"],
+            "taskId": "",
+        })
+        rebuild_conversation_indexes(state["conversation"])
+    save_state(root, state)
+    print(json.dumps({"project": str(root), "retrofittedTasks": updated, "marker": PROMPT_GUARD_MARKER}, ensure_ascii=False, indent=2))
+
+
+def is_probably_text(path, sample_size=4096):
+    try:
+        with open(path, "rb") as handle:
+            sample = handle.read(sample_size)
+    except OSError:
+        return False
+    if b"\x00" in sample:
+        return False
+    return True
+
+
+def default_privacy_terms():
+    windows_home_prefix = "C:" + "\\Users" + "\\"
+    windows_home_slash = "C:" + "/Users" + "/"
+    terms = [
+        windows_home_prefix,
+        windows_home_slash,
+        str(Path.home()),
+        str(Path.home()).replace("\\", "/"),
+    ]
+    username = os.environ.get("USERNAME") or os.environ.get("USER")
+    if username:
+        terms.append(username)
+    return [term for term in terms if term]
+
+
+def privacy_scan_path(root, extra_terms=None):
+    root = Path(root).expanduser().resolve()
+    skip_dirs = {".git", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".ruff_cache"}
+    runtime_dirs = {".codex-autonomous", ".npm-cache", ".playwright-mcp", ".automation-state"}
+    terms = default_privacy_terms() + list(extra_terms or [])
+    secret_patterns = [
+        re.compile(r"(?i)(api[_-]?key|secret|password|access[_-]?token|refresh[_-]?token)\s*[:=]\s*['\"]?[^'\"\s]{8,}"),
+        re.compile(r"\b(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{20,})\b"),
+    ]
+    issues = []
+    if not root.exists():
+        return [{"path": str(root), "kind": "missing_path", "match": "path does not exist"}]
+    for path in root.rglob("*"):
+        rel = path.relative_to(root).as_posix()
+        parts = set(Path(rel).parts)
+        if parts & skip_dirs:
+            continue
+        if path.is_dir():
+            if Path(rel).name in runtime_dirs:
+                issues.append({"path": rel, "kind": "runtime_directory", "match": Path(rel).name})
+            continue
+        if parts & runtime_dirs:
+            issues.append({"path": rel, "kind": "runtime_artifact", "match": sorted(parts & runtime_dirs)[0]})
+            continue
+        if path.stat().st_size > 2 * 1024 * 1024 or not is_probably_text(path):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for term in terms:
+            if term and term in text:
+                issues.append({"path": rel, "kind": "private_term", "match": term})
+        for pattern in secret_patterns:
+            if pattern.search(text):
+                issues.append({"path": rel, "kind": "secret_like", "match": pattern.pattern})
+    return issues
+
+
+def privacy_scan(args):
+    issues = privacy_scan_path(args.path or project_root(), args.deny or [])
+    result = {"path": str(Path(args.path or project_root()).expanduser().resolve()), "ok": not issues, "issues": issues}
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.fail and issues:
+        raise SystemExit(1)
+
+
+def sleep_ready_report(root):
+    config = load_config(root)
+    state = load_state(root)
+    audit = build_permission_audit(root)
+    ready_tasks = [task for task in state.get("queue", []) if task.get("status") in ("ready", "retry_wait")]
+    blocked_tasks = [task for task in state.get("queue", []) if str(task.get("status", "")).startswith("blocked")]
+    ready = bool(ready_tasks) and not audit["resource"].get("blocked")
+    return {
+        "readyForUnattendedRun": ready,
+        "goalState": str(state_file(root)),
+        "queueSize": len(state.get("queue", [])),
+        "readyTasks": len(ready_tasks),
+        "blockedTasks": len(blocked_tasks),
+        "authBlocks": len(state.get("authBlocks", [])),
+        "networkBlocks": len(state.get("networkBlocks", [])),
+        "resource": audit["resource"],
+        "recommendations": audit.get("recommendations", []),
+        "parentSessionLimit": audit.get("parentSessionLimit"),
+    }
+
+
+def sleep_ready(args):
+    root = resolve_target_path(args.path)
+    ensure_initialized(root)
+    print(json.dumps(sleep_ready_report(root), ensure_ascii=False, indent=2))
+
+
+def activate(args):
+    root = resolve_target_path(args.path)
+    root.mkdir(parents=True, exist_ok=True)
+    ensure_initialized(root)
+    steps = [{"step": "init", "stateDir": str(state_dir(root))}]
+    if not args.skip_global:
+        steps.append({"step": "harden-global", **harden_global_config_file(args.config_path or None)})
+    config = load_config(root)
+    if args.autonomy_level:
+        config.setdefault("autonomy", {})["level"] = args.autonomy_level
+    if args.min_free_memory_mb is not None:
+        config.setdefault("resourceGuard", {})["minFreeMemoryMb"] = int(args.min_free_memory_mb)
+    save_config(root, config)
+    steps.append({"step": "harden-project", "config": str(config_file(root)), "autonomy": load_config(root).get("autonomy")})
+    state = load_state(root)
+    goal = args.goal.strip() or "Continue the current project safely with NightPilot autonomous development."
+    seeded = 0
+    if args.force_seed or not state.get("queue"):
+        for task in goal_tasks(goal, args.max_attempts):
+            if any(existing["id"] == task["id"] for existing in state["queue"]):
+                continue
+            add_task_to_state(state, task)
+            seeded += 1
+    retrofitted = retrofit_queue_prompts(state)
+    state["conversation"]["turns"].append({
+        "id": f"turn-{len(state['conversation']['turns']) + 1}",
+        "at": utcnow(),
+        "role": "system",
+        "text": f"NightPilot activated. Goal: {goal}",
+        "summary": compact_text(f"NightPilot activated. Goal: {goal}", 300),
+        "tags": ["decision", "next_action"],
+        "taskId": "",
+    })
+    rebuild_conversation_indexes(state["conversation"])
+    save_state(root, state)
+    steps.append({"step": "adopt-workflow", "goal": goal, "seededTasks": seeded, "retrofittedTasks": retrofitted, "queueSize": len(state["queue"])})
+    cleanup_result = cleanup_artifacts(root, load_config(root), dry_run=args.cleanup_dry_run)
+    steps.append({"step": "cleanup", **cleanup_result})
+    report = sleep_ready_report(root)
+    result = {
+        "project": str(root),
+        "steps": steps,
+        "sleepReady": report,
+        "startLoop": bool(args.start_loop),
+        "nextCommand": f"python {Path(__file__).resolve()} run-loop --max-cycles 0",
+    }
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.start_loop:
+        loop_args = argparse.Namespace(max_cycles=args.max_cycles, idle_seconds=args.idle_seconds)
+        old_cwd = Path.cwd()
+        try:
+            os.chdir(root)
+            run_loop(loop_args)
+        finally:
+            os.chdir(old_cwd)
+
+
 def doctor(args):
     root = project_root()
     ensure_initialized(root)
+    config = load_config(root)
     checks = []
     for cmd in (["git", "--version"], ["codex", "doctor"]):
         if shutil.which(cmd[0]) is None:
@@ -1080,7 +1501,34 @@ def doctor(args):
             continue
         result = run_cmd(cmd, root, 120)
         checks.append({"command": cmd, "ok": result["ok"], "code": result["code"], "category": "ok" if result["ok"] else classify(result)})
-    print(json.dumps({"project": str(root), "checks": checks}, ensure_ascii=True, indent=2))
+    skill_root = Path(__file__).resolve().parents[1]
+    skill_file = skill_root / "SKILL.md"
+    lock_file = skill_root / "NIGHTPILOT_REQUIREMENTS_LOCK.md"
+    skill_text = skill_file.read_text(encoding="utf-8", errors="replace") if skill_file.exists() else ""
+    checks.append({
+        "name": "skill-readable-triggers",
+        "ok": all(term in skill_text for term in ("夜航员", "全自动", "无人开发", "activate")),
+        "category": "ok" if all(term in skill_text for term in ("夜航员", "全自动", "无人开发", "activate")) else "skill_trigger_gap",
+    })
+    checks.append({
+        "name": "requirements-lock",
+        "ok": lock_file.exists(),
+        "category": "ok" if lock_file.exists() else "missing_requirements_lock",
+    })
+    checks.append({
+        "name": "resource-guard",
+        "ok": not bool(resource_block(config, root)),
+        "category": "ok" if not bool(resource_block(config, root)) else "resource_pressure",
+        "snapshot": resource_snapshot(root, config),
+    })
+    privacy_issues = privacy_scan_path(skill_root)
+    checks.append({
+        "name": "skill-privacy-scan",
+        "ok": not privacy_issues,
+        "category": "ok" if not privacy_issues else "privacy_issue",
+        "issues": privacy_issues[:20],
+    })
+    print(json.dumps({"project": str(root), "skillRoot": str(skill_root), "checks": checks}, ensure_ascii=False, indent=2))
 
 
 def init_cmd(args):
@@ -1103,6 +1551,35 @@ def main(argv=None):
     sub.add_parser("init").set_defaults(func=init_cmd)
     sub.add_parser("status").set_defaults(func=status_cmd)
     sub.add_parser("doctor").set_defaults(func=doctor)
+    activate_parser = sub.add_parser("activate")
+    activate_parser.add_argument("--path", default="")
+    activate_parser.add_argument("--goal", default="")
+    activate_parser.add_argument("--max-attempts", type=int, default=3)
+    activate_parser.add_argument("--autonomy-level", choices=["conservative", "balanced", "aggressive"], default="aggressive")
+    activate_parser.add_argument("--min-free-memory-mb", type=int, default=None)
+    activate_parser.add_argument("--skip-global", action="store_true")
+    activate_parser.add_argument("--config-path", default="")
+    activate_parser.add_argument("--force-seed", action="store_true")
+    activate_parser.add_argument("--cleanup-dry-run", action="store_true")
+    activate_parser.add_argument("--start-loop", action="store_true")
+    activate_parser.add_argument("--max-cycles", type=int, default=0)
+    activate_parser.add_argument("--idle-seconds", type=int, default=60)
+    activate_parser.set_defaults(func=activate)
+    sleep = sub.add_parser("sleep-ready")
+    sleep.add_argument("--path", default="")
+    sleep.set_defaults(func=sleep_ready)
+    cleanup = sub.add_parser("cleanup")
+    cleanup.add_argument("--path", default="")
+    cleanup.add_argument("--dry-run", action="store_true")
+    cleanup.set_defaults(func=cleanup_cmd)
+    retrofit = sub.add_parser("retrofit-state")
+    retrofit.add_argument("--path", default="")
+    retrofit.set_defaults(func=retrofit_state)
+    privacy = sub.add_parser("privacy-scan")
+    privacy.add_argument("--path", default="")
+    privacy.add_argument("--deny", action="append", default=[])
+    privacy.add_argument("--fail", action="store_true")
+    privacy.set_defaults(func=privacy_scan)
     log = sub.add_parser("log-turn")
     log.add_argument("--role", default="user")
     log.add_argument("--text", default="")

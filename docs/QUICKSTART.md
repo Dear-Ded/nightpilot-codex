@@ -1,93 +1,112 @@
 # Quickstart
 
-This guide gets NightPilot running against an existing project.
+This guide starts NightPilot against an existing Codex project with the lowest possible takeover
+cost.
 
 ## 1. Install
 
-Clone the plugin:
-
 ```powershell
-git clone https://github.com/Dear-Ded/nightpilot-codex $env:USERPROFILE\plugins\codex-autonomous-dev
-```
-
-Install from the personal marketplace:
-
-```powershell
+git clone https://github.com/Dear-Ded/nightpilot-codex <plugins-dir>/codex-autonomous-dev
 codex plugin add codex-autonomous-dev@personal
 ```
 
-If your Codex setup does not have a personal marketplace entry yet, use the user-level skill fallback from the main README.
+If plugin loading is not available, use the user-level skill fallback from the main README.
 
-## 2. Open Your Target Project
+## 2. Open The Target Project
 
 Open Codex in the project you want NightPilot to manage.
 
-Use this sentence:
+Use one sentence:
 
 ```text
-使用 $codex-autonomous-dev，也就是 NightPilot / 夜航员。进入全自动无人开发模式，接管当前项目，目标是：把这个项目按我的需求持续开发完成。请不要只给步骤，直接开始长时间执行。
+Use NightPilot / 夜航员 ($codex-autonomous-dev) to take over this project in full-auto unattended development mode. Goal: finish the product according to my requirements. Execute directly; do not only give steps.
 ```
 
-Replace the goal with a concrete outcome when possible:
+Chinese:
 
 ```text
-使用 NightPilot / 夜航员。进入全自动无人开发模式，接管当前项目，目标是：完成登录、用户仪表盘、订单列表和基础测试。请不要只给步骤，直接开始长时间执行。
+使用 NightPilot / 夜航员（$codex-autonomous-dev）接管当前项目，进入全自动无人开发模式。目标是：按我的需求持续开发完成这个项目。请直接执行，不要只给步骤。
 ```
 
 ## 3. Expected First Run
 
-NightPilot should do this:
+NightPilot should run the low-cost activation path:
 
-1. Inspect the project.
-2. Create `.codex-autonomous/`.
-3. Harden project Codex command settings.
-4. Harden future ordinary Codex sessions if requested.
-5. Seed a task queue.
-6. Audit approval and sandbox settings.
-7. Start `run-loop --max-cycles 0` if the user asked to start.
+```powershell
+python <controller> activate --goal "<goal>"
+```
 
-## 4. Check Status
+That command performs:
 
-From the project root:
+1. project state initialization;
+2. project Codex child-command hardening;
+3. optional future Codex default hardening;
+4. goal adoption and task queue seeding;
+5. cleanup according to retention policy;
+6. readiness audit.
+
+For actual long-running execution:
+
+```powershell
+python <controller> activate --goal "<goal>" --start-loop
+```
+
+For an already-running old workflow, run this once to retrofit queued prompts with the latest
+runtime guardrails:
+
+```powershell
+python <controller> retrofit-state
+```
+
+## 4. Sleep-Ready Check
+
+Before leaving the machine unattended:
+
+```powershell
+python <controller> sleep-ready
+```
+
+The report shows:
+
+- whether ready tasks exist;
+- whether resource pressure is blocking;
+- current memory and disk headroom;
+- auth and network blocker counts;
+- parent Codex session limitations;
+- recommended next action.
+
+## 5. Status And Resume
 
 ```powershell
 python <controller> status
-```
-
-The status output reports:
-
-- state file path;
-- queue items and task status;
-- auth block count;
-- network block count;
-- run count.
-
-## 5. Pause and Resume
-
-NightPilot stores state on disk. If a run stops, resume with:
-
-```powershell
 python <controller> recall-context
 python <controller> run-loop --max-cycles 0
 ```
 
-## 6. Old Conversation Invocation
+NightPilot stores state in `.codex-autonomous/`, so a new Codex conversation can resume from files
+instead of relying on long chat memory.
 
-If an older Codex conversation does not appear to auto-load the skill, use the explicit fallback wording:
+## 6. Safe Stop Conditions
 
-```text
-使用 $codex-autonomous-dev，也就是 NightPilot / 夜航员。进入全自动无人开发模式，接管当前项目，目标是：<目标>。如果没有自动加载 skill，请直接运行 NightPilot 控制器的 init、harden-global、harden-project、adopt-workflow、audit-permissions，然后开始 run-loop。
-```
-
-## 7. Safe Stop Conditions
-
-NightPilot should stop or park a task for:
+NightPilot should park a task or ask for help when it hits:
 
 - external login or OAuth;
-- missing secrets or credentials;
 - payment;
+- missing secrets or credentials;
 - broad deletion or reset;
-- irreversible publish or production change;
-- sustained resource pressure.
+- irreversible publishing or production changes;
+- sustained memory or disk pressure.
 
-These are intentional guardrails, not bugs.
+Network failures are handled by classification, bounded backoff, retry, or parking the affected
+task. They must not trigger OS network rewrites, Codex restarts/reinstalls, or attempts to build a
+replacement Codex.
+
+## 7. Release Hygiene
+
+Before publishing a package:
+
+```powershell
+python <controller> cleanup
+python <controller> privacy-scan --path <publish-dir> --fail
+python <controller-selftest>
+```

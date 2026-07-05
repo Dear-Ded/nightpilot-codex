@@ -1,6 +1,6 @@
 {
   "name": "codex-autonomous-dev",
-  "version": "0.1.0+codex.20260704153259",
+  "version": "0.2.0",
   "description": "NightPilot / \u591c\u822a\u5458: reusable autonomous Codex development controller triggered by long-running, unattended, goal-mode, and full-auto project work.",
   "author": {
     "name": "Dear-Ded"
@@ -20,12 +20,14 @@
   "interface": {
     "displayName": "NightPilot / \u591c\u822a\u5458",
     "shortDescription": "Overnight autonomous Codex development.",
-    "longDescription": "NightPilot / \u591c\u822a\u5458 adds a reusable Skill and local controller for existing or new projects. It should activate when users ask for long-running, unattended, goal-mode, full-auto, overnight, or hands-off development. It provides aggressive autonomous task execution, project and global permission hardening, wrapped old-workflow Codex command hardening, task queues, Git worktree branch isolation, long-conversation memory compaction, context handoff exports, sub-thread handoff prompts, network/auth failure recovery, resource guards, self-tests, and verification evidence tracking.",
+    "longDescription": "NightPilot / \u591c\u822a\u5458 adds a reusable Skill and local controller for existing or new projects. It activates when users ask for long-running, unattended, goal-mode, full-auto, overnight, or hands-off development. It provides low-cost old conversation takeover, activate-based setup, project and global permission hardening, task queues, Git worktree branch isolation, long-conversation memory compaction, context handoff exports, bounded network retry, auth blocker parking, resource guards, retention cleanup, privacy scanning, anti-hallucination network recovery boundaries, self-tests, and verification evidence tracking.",
     "developerName": "Dear-Ded",
     "category": "Productivity",
     "capabilities": [
       "Long-running autonomous development",
       "Keyword-triggered unattended workflow hardening",
+      "Low-cost old conversation takeover",
+      "One-command activate workflow",
       "Aggressive autonomous problem solving",
       "Permission and sandbox diagnostics",
       "Global Codex unattended defaults",
@@ -40,7 +42,10 @@
       "Verification evidence enforcement",
       "Controller self-tests",
       "Network and authorization blocker handling",
-      "Resource pressure guardrails"
+      "Anti-hallucination network recovery boundaries",
+      "Resource pressure guardrails",
+      "Retention cleanup",
+      "Release privacy scanning"
     ],
     "defaultPrompt": "Use NightPilot / \u591c\u822a\u5458 with $codex-autonomous-dev to take over this project in full-auto mode."
   },
