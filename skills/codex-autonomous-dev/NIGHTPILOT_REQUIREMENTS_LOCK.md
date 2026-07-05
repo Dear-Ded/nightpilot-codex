@@ -93,7 +93,7 @@ state, and safer resource use.
 
 - Convert vague product goals into a durable goal plus small queued tasks.
 - Keep a visible task state machine: `ready`, `running`, `retry_wait`, `blocked_auth`,
-  `blocked_worktree`, `needs_verification`, `verified`, and `failed`.
+  `blocked_network`, `blocked_worktree`, `needs_verification`, `verified`, and `failed`.
 - Keep implementation tasks narrow enough to be verified.
 - Prefer Codex goal mode semantics when available: durable goal, statusable progress, and
   resumable execution.

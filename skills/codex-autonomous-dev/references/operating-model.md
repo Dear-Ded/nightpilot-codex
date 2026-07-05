@@ -9,6 +9,7 @@ ready -> running -> verified
 ready -> running -> needs_verification
 ready -> running -> retry_wait -> running
 ready -> running -> blocked_auth
+ready -> running -> blocked_network
 ready -> running -> blocked_worktree
 ready -> running -> failed
 ```
@@ -53,7 +54,8 @@ Keep implementation agents narrow. Give each one:
 Classify failures:
 
 - `auth_required`: OAuth/login/token/cookie/provider permission. Park task and continue unrelated tasks.
-- `network_transient`: DNS, timeout, connection reset, rate limit. Retry with backoff.
+- `network_transient`: DNS, timeout, connection reset, rate limit. Retry with backoff, then park as
+  `blocked_network` when attempts are exhausted.
 - `worktree_conflict`: dirty tree, merge conflict, file ownership conflict. Stop that task.
 - `timeout`: task exceeded budget. Retry once with smaller scope or park.
 - `command_failed`: implementation or test failure. Let Codex repair within attempt budget.

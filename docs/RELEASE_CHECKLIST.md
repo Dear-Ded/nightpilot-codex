@@ -5,8 +5,9 @@ Use this checklist before publishing NightPilot updates.
 ## Required Gates
 
 - Run controller self-tests.
-- Run `doctor` from a normal project root.
 - Run `privacy-scan --path <publish-dir> --fail`.
+- Run `doctor` from the publish source root and a normal project root. `doctor` must not create
+  `.codex-autonomous/` in the publish tree.
 - Confirm the package contains source, docs, assets, plugin manifest, and skill files only.
 - Confirm the package does not contain `.codex-autonomous/`, logs, caches, browser profiles,
   screenshots, local state, secrets, tokens, private project names, or absolute machine paths.
@@ -21,8 +22,8 @@ Use this checklist before publishing NightPilot updates.
 
 ```powershell
 python scripts/autonomous_dev_selftest.py
-python scripts/autonomous_dev.py doctor
 python scripts/autonomous_dev.py privacy-scan --path . --fail
+python scripts/autonomous_dev.py doctor
 git status --short
 git diff --stat
 ```

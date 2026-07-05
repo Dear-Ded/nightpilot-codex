@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import importlib.util
 import json
+import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -51,6 +53,16 @@ def test_harden_global_writes_backup_and_config():
         assert_true('sandbox_mode = "danger-full-access"' in updated, updated)
 
 
+def test_harden_global_unchanged_does_not_create_backup():
+    with tempfile.TemporaryDirectory() as tmp:
+        config_path = Path(tmp) / "config.toml"
+        config_path.write_text('approval_policy = "never"\nsandbox_mode = "danger-full-access"\n', encoding="utf-8")
+        result = autonomous_dev.harden_global_config_file(config_path)
+        assert_true(result["changed"] is False, json.dumps(result))
+        assert_true(result["backup"] == "", json.dumps(result))
+        assert_true(list(Path(tmp).glob("*.bak-*")) == [], "unchanged config should not create backups")
+
+
 def test_parse_json_array_or_empty_returns_structured_list():
     parsed = autonomous_dev.parse_json_array_or_empty('[{"ProcessId": 1, "Name": "codex.exe"}]')
     assert_true(isinstance(parsed, list), repr(parsed))
@@ -92,6 +104,18 @@ def test_privacy_scan_flags_private_paths_and_runtime_state():
         assert_true("runtime_directory" in kinds or "runtime_artifact" in kinds, json.dumps(issues))
 
 
+def test_privacy_scan_flags_dependency_directories():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "node_modules" / "pkg").mkdir(parents=True)
+        (root / ".venv" / "pyvenv.cfg").parent.mkdir(parents=True)
+        issues = autonomous_dev.privacy_scan_path(root)
+        kinds = {item["kind"] for item in issues}
+        matches = {item["match"] for item in issues}
+        assert_true("dependency_directory" in kinds, json.dumps(issues))
+        assert_true("node_modules" in matches and ".venv" in matches, json.dumps(issues))
+
+
 def test_cleanup_truncates_large_logs():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -104,6 +128,43 @@ def test_cleanup_truncates_large_logs():
         result = autonomous_dev.cleanup_artifacts(root, config)
         assert_true(str(log) in result["truncatedLogs"], json.dumps(result))
         assert_true(log.stat().st_size < 1400, str(log.stat().st_size))
+
+
+def test_cleanup_prunes_state_handoffs_and_cache():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        autonomous_dev.ensure_initialized(root)
+        state = autonomous_dev.load_state(root)
+        state["runs"] = [{"runId": f"r{i}"} for i in range(8)]
+        state["authBlocks"] = [{"i": i} for i in range(5)]
+        state["networkBlocks"] = [{"i": i} for i in range(5)]
+        task = autonomous_dev.make_task("hist", "History", "Prompt")
+        task["history"] = [{"i": i} for i in range(6)]
+        state["queue"] = [task]
+        autonomous_dev.save_state(root, state)
+        handoffs = autonomous_dev.state_dir(root) / "handoffs"
+        handoffs.mkdir(parents=True)
+        for i in range(5):
+            (handoffs / f"{i}.md").write_text("handoff", encoding="utf-8")
+        cache_file = autonomous_dev.state_dir(root) / "npm-cache" / "large.tmp"
+        cache_file.parent.mkdir(parents=True)
+        cache_file.write_text("x" * 4096, encoding="utf-8")
+        config = autonomous_dev.default_config(root)
+        config["retention"].update({
+            "maxStateRuns": 3,
+            "maxBlocks": 2,
+            "maxTaskHistory": 2,
+            "maxHandoffs": 2,
+            "maxCacheBytes": 1024,
+        })
+        result = autonomous_dev.cleanup_artifacts(root, config)
+        updated = autonomous_dev.load_state(root)
+        assert_true(len(updated["runs"]) == 3, json.dumps(updated["runs"]))
+        assert_true(len(updated["authBlocks"]) == 2, json.dumps(updated["authBlocks"]))
+        assert_true(len(updated["networkBlocks"]) == 2, json.dumps(updated["networkBlocks"]))
+        assert_true(len(updated["queue"][0]["history"]) == 2, json.dumps(updated["queue"][0]["history"]))
+        assert_true(len(list(handoffs.glob("*.md"))) <= 2, json.dumps(result))
+        assert_true(result["removedCacheBytes"] >= 4096, json.dumps(result))
 
 
 def test_retrofit_queue_prompts_adds_guard_once():
@@ -130,18 +191,58 @@ def test_retrofit_queue_prompts_skips_terminal_tasks():
     assert_true(autonomous_dev.PROMPT_GUARD_MARKER in state["queue"][1]["prompt"], state["queue"][1]["prompt"])
 
 
+def test_run_once_parks_final_network_failure():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        old_cwd = Path.cwd()
+        try:
+            os.chdir(root)
+            autonomous_dev.ensure_initialized(root)
+            config = autonomous_dev.load_config(root)
+            config["codexCommand"] = [sys.executable, "-c", "import sys; sys.stderr.write('network timeout'); sys.exit(1)"]
+            config["resourceGuard"]["enabled"] = False
+            autonomous_dev.save_config(root, config)
+            state = autonomous_dev.load_state(root)
+            state["queue"] = [autonomous_dev.make_task("net", "Network", "Fail once.", max_attempts=1)]
+            autonomous_dev.save_state(root, state)
+            autonomous_dev.run_once(type("Args", (), {})())
+            updated = autonomous_dev.load_state(root)
+            assert_true(updated["queue"][0]["status"] == "blocked_network", json.dumps(updated["queue"][0]))
+            assert_true(len(updated["networkBlocks"]) == 1, json.dumps(updated["networkBlocks"]))
+        finally:
+            os.chdir(old_cwd)
+
+
+def test_doctor_does_not_initialize_project_state():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        old_cwd = Path.cwd()
+        try:
+            os.chdir(root)
+            # Exercise the side-effect-sensitive pieces without requiring codex to be installed.
+            autonomous_dev.resolve_skill_dir_from_script()
+            assert_true(not autonomous_dev.state_dir(root).exists(), "doctor helpers should not initialize state")
+        finally:
+            os.chdir(old_cwd)
+
+
 def main():
     tests = [
         test_wrapped_codex_command_is_hardened,
         test_global_config_text_is_hardened_and_idempotent,
         test_harden_global_writes_backup_and_config,
+        test_harden_global_unchanged_does_not_create_backup,
         test_parse_json_array_or_empty_returns_structured_list,
         test_default_config_has_lightweight_resource_and_privacy_guards,
         test_worker_prompt_forbids_network_hallucination_recovery,
         test_privacy_scan_flags_private_paths_and_runtime_state,
+        test_privacy_scan_flags_dependency_directories,
         test_cleanup_truncates_large_logs,
+        test_cleanup_prunes_state_handoffs_and_cache,
         test_retrofit_queue_prompts_adds_guard_once,
         test_retrofit_queue_prompts_skips_terminal_tasks,
+        test_run_once_parks_final_network_failure,
+        test_doctor_does_not_initialize_project_state,
     ]
     for test in tests:
         test()

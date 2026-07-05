@@ -61,6 +61,8 @@ Use `--start-loop` only when the user asked to actually begin long-running execu
 `--start-loop`, `activate` prepares the project, seeds tasks, audits readiness, and prints a
 sleep-ready report.
 
+Use `--harden-global` only when the user explicitly wants future ordinary Codex sessions hardened.
+
 For an already-running old NightPilot workflow, also run this once from the project root when safe:
 
 ```powershell
@@ -91,8 +93,9 @@ When the user asks to begin:
 2. Inspect the current project root and existing `.codex-autonomous` state.
 3. Run `activate --goal "<goal>" --start-loop` when safe.
 4. If `activate` is not available, run this fallback sequence:
-   `init`, `harden-global`, `harden-project`, `adopt-workflow --goal "<goal>"`,
+   `init`, `harden-project`, `adopt-workflow --goal "<goal>"`,
    `audit-permissions`, then `run-loop --max-cycles 0`.
+   Add `harden-global` only when future-session hardening is explicitly requested.
 5. Ask only before destructive operations, payments, external account authorization, bulk deletes,
    credential entry, publishing, or irreversible production changes.
 

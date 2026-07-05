@@ -44,7 +44,7 @@ python <controller> activate --goal "<你的目标>" --start-loop
 | --- | --- |
 | 旧对话低成本接管 | 一句话触发项目检查、状态初始化、权限硬化、目标采纳、就绪审计和可选长跑循环。 |
 | 旧工作流改造 | `retrofit-state` 会把最新运行安全栏写进队列任务，让旧 loop 后续拉起的 worker 也能看到。 |
-| 权限硬化 | 对 NightPilot 自己拉起的 Codex 子进程使用非交互设置，并可设置未来 Codex 默认值。 |
+| 权限硬化 | 对 NightPilot 自己拉起的 Codex 子进程使用非交互设置；只有显式使用 `--harden-global` 时才设置未来 Codex 默认值。 |
 | 授权诚实处理 | 真正的登录、OAuth、支付、密钥缺失会被停靠为阻塞项，不会假装绕过。 |
 | 网络恢复 | 对 DNS、超时、限流、连接重置等问题做分类、退避、重试；必要时只停靠受影响任务。 |
 | 防幻觉恢复 | 网络失败绝不能变成修改系统网络、重启/重装 Codex、重新打开父 Codex、重写一个 Codex。 |
@@ -75,6 +75,12 @@ NightPilot 可以显著减少中断，但不能改变 Codex 或外部平台的�
 python <controller> activate --goal "<你的目标>"
 python <controller> sleep-ready
 python <controller> retrofit-state
+```
+
+如需同时硬化未来普通 Codex 会话，显式加上：
+
+```powershell
+python <controller> activate --goal "<你的目标>" --harden-global
 ```
 
 确认就绪后再长跑：

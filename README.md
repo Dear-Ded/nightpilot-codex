@@ -78,7 +78,7 @@ python <controller> activate --goal "<your goal>" --start-loop
 | --- | --- |
 | Low-cost old conversation takeover | One sentence can trigger project inspection, state initialization, hardening, goal adoption, readiness audit, and optional run loop start. |
 | Old workflow retrofit | `retrofit-state` writes the latest runtime guardrails into queued task prompts so older loops can pass them to future workers. |
-| Permission hardening | Adds non-interactive Codex child-process settings where Codex supports them and can harden future Codex defaults. |
+| Permission hardening | Adds non-interactive Codex child-process settings where Codex supports them; future Codex defaults are hardened only when `--harden-global` is used. |
 | Honest authorization handling | Parks real login/OAuth/payment/secret blockers instead of pretending to bypass them. |
 | Network resilience | Classifies transient network failures, retries with bounded backoff and jitter, then parks only the affected task if needed. |
 | Anti-hallucination recovery guard | Network failures must not rewrite OS networking, restart/reinstall Codex, reopen the parent Codex app, or create a replacement Codex. |
@@ -103,7 +103,8 @@ flowchart LR
     H --> I{"Result"}
     I -->|passed| J["verified"]
     I -->|missing evidence| K["needs_verification"]
-    I -->|network/timeout| L["retry_wait"]
+    I -->|network retryable| L["retry_wait"]
+    I -->|network exhausted| O["blocked_network"]
     I -->|auth required| M["blocked_auth"]
     I -->|resource pressure| N["retry_wait / pause"]
 ```
@@ -131,6 +132,7 @@ Copy-Item ./skills/codex-autonomous-dev/* ~/.codex/skills/codex-autonomous-dev/ 
 ```powershell
 python <controller> activate --goal "Build the requested product"
 python <controller> activate --goal "Build the requested product" --start-loop
+python <controller> activate --goal "Build the requested product" --harden-global
 python <controller> sleep-ready
 python <controller> retrofit-state
 python <controller> audit-permissions
@@ -151,7 +153,7 @@ unsafe or impossible guarantees.
 It can:
 
 - reduce approval prompts for Codex child processes it owns;
-- set future Codex defaults when the user allows global hardening;
+- set future Codex defaults when the user explicitly uses global hardening;
 - retry transient network failures with bounded backoff;
 - park real authorization blockers and continue unrelated work;
 - keep long-running state outside the chat context;

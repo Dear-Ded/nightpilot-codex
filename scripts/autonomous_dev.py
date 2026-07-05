@@ -17,6 +17,7 @@ STATE_VERSION = "codex-autonomous-state/v1"
 CONFIG_VERSION = "codex-autonomous-config/v1"
 DEFAULT_MAX_LOG_BYTES = 2 * 1024 * 1024
 PROMPT_GUARD_MARKER = "[NightPilot runtime guard v2]"
+NIGHTPILOT_GITIGNORE_MARKER = "# NightPilot runtime state"
 
 
 def utcnow():
@@ -102,8 +103,13 @@ def default_config(root):
         },
         "retention": {
             "maxRuns": 80,
+            "maxStateRuns": 200,
+            "maxBlocks": 100,
+            "maxHandoffs": 40,
+            "maxTaskHistory": 50,
             "maxRunAgeDays": 14,
-            "maxLogBytes": DEFAULT_MAX_LOG_BYTES
+            "maxLogBytes": DEFAULT_MAX_LOG_BYTES,
+            "maxCacheBytes": 200 * 1024 * 1024
         },
         "resourceGuard": {
             "enabled": True,
@@ -213,8 +219,13 @@ def normalize_unattended_config(config):
     config["autonomy"].setdefault("solveLocallyBeforeBlocking", True)
     config.setdefault("retention", {})
     config["retention"].setdefault("maxRuns", 80)
+    config["retention"].setdefault("maxStateRuns", 200)
+    config["retention"].setdefault("maxBlocks", 100)
+    config["retention"].setdefault("maxHandoffs", 40)
+    config["retention"].setdefault("maxTaskHistory", 50)
     config["retention"].setdefault("maxRunAgeDays", 14)
     config["retention"].setdefault("maxLogBytes", DEFAULT_MAX_LOG_BYTES)
+    config["retention"].setdefault("maxCacheBytes", 200 * 1024 * 1024)
     config.setdefault("resourceGuard", {})
     config["resourceGuard"].setdefault("enabled", True)
     config["resourceGuard"].setdefault("minFreeMemoryMb", 1536)
@@ -255,15 +266,16 @@ def harden_global_config_file(path=None):
     config_path.parent.mkdir(parents=True, exist_ok=True)
     original = config_path.read_text(encoding="utf-8", errors="replace") if config_path.exists() else ""
     updated = harden_global_config_text(original)
-    backup = config_path.with_suffix(config_path.suffix + f".bak-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}")
-    if config_path.exists():
-        backup.write_text(original, encoding="utf-8")
-    else:
-        backup.write_text("", encoding="utf-8")
-    config_path.write_text(updated, encoding="utf-8")
+    backup = ""
+    if updated != original:
+        if config_path.exists():
+            backup_path = config_path.with_suffix(config_path.suffix + f".bak-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}")
+            backup_path.write_text(original, encoding="utf-8")
+            backup = str(backup_path)
+        config_path.write_text(updated, encoding="utf-8")
     return {
         "config": str(config_path),
-        "backup": str(backup),
+        "backup": backup,
         "changed": updated != original,
         "approval_policy": "never",
         "sandbox_mode": "danger-full-access",
@@ -312,7 +324,7 @@ def truncate_file_tail(path, max_bytes=DEFAULT_MAX_LOG_BYTES):
     path.write_bytes(marker + tail)
 
 
-def run_cmd(command, cwd, timeout, stdin=None, log_path=None, max_log_bytes=DEFAULT_MAX_LOG_BYTES):
+def run_cmd(command, cwd, timeout, stdin=None, log_path=None, max_log_bytes=DEFAULT_MAX_LOG_BYTES, npm_cache_dir=None):
     started = time.time()
     actual = list(command)
     cwd_path = Path(cwd).resolve()
@@ -332,7 +344,7 @@ def run_cmd(command, cwd, timeout, stdin=None, log_path=None, max_log_bytes=DEFA
         env.setdefault("PYTHONIOENCODING", "utf-8")
         env.setdefault(
             "npm_config_cache",
-            str(state_dir(cwd_path) / "npm-cache"),
+            str(Path(npm_cache_dir).expanduser().resolve() if npm_cache_dir else state_dir(cwd_path) / "npm-cache"),
         )
         proc = subprocess.run(
             popen_command,
@@ -517,6 +529,24 @@ def git_status(root):
     return [line for line in result["stdout"].splitlines() if line.strip()]
 
 
+def ensure_project_gitignore(root):
+    if not is_git_repo(root):
+        return False
+    gitignore = root / ".gitignore"
+    existing = gitignore.read_text(encoding="utf-8", errors="replace") if gitignore.exists() else ""
+    required = [
+        NIGHTPILOT_GITIGNORE_MARKER,
+        ".codex-autonomous/",
+        "",
+    ]
+    if ".codex-autonomous/" in existing:
+        return False
+    addition = "\n".join(required)
+    separator = "" if not existing or existing.endswith("\n") else "\n"
+    gitignore.write_text(existing + separator + addition, encoding="utf-8")
+    return True
+
+
 def ensure_initialized(root):
     state_dir(root).mkdir(parents=True, exist_ok=True)
     if not config_file(root).exists():
@@ -526,6 +556,7 @@ def ensure_initialized(root):
     gitignore = state_dir(root) / ".gitignore"
     if not gitignore.exists():
         gitignore.write_text("*\n!.gitignore\n", encoding="utf-8")
+    ensure_project_gitignore(root)
 
 
 def add_task(args):
@@ -970,14 +1001,15 @@ def run_once(args):
         prompt = build_prompt(root, task, workdir, config)
         (run_dir / "prompt.md").write_text(prompt, encoding="utf-8")
         command = list(config.get("codexCommand") or ["codex", "exec", "-"])
-        codex_result = run_cmd(command, workdir, int(config["timeouts"]["codexSeconds"]), stdin=prompt, log_path=run_dir / "codex.log")
+        cache_dir = state_dir(root) / "npm-cache"
+        codex_result = run_cmd(command, workdir, int(config["timeouts"]["codexSeconds"]), stdin=prompt, log_path=run_dir / "codex.log", npm_cache_dir=cache_dir)
         category = "ok" if codex_result["ok"] else classify(codex_result)
         verify_results = []
         verification_commands = task.get("verification") or config.get("verification") or []
         if codex_result["ok"]:
             for item in verification_commands:
                 cmd = item if isinstance(item, list) else item.split()
-                result = run_cmd(cmd, workdir, int(config["timeouts"]["commandSeconds"]), log_path=run_dir / f"verify-{len(verify_results)+1}.log")
+                result = run_cmd(cmd, workdir, int(config["timeouts"]["commandSeconds"]), log_path=run_dir / f"verify-{len(verify_results)+1}.log", npm_cache_dir=cache_dir)
                 result["command"] = cmd
                 result["category"] = "ok" if result["ok"] else classify(result)
                 verify_results.append(result)
@@ -993,11 +1025,16 @@ def run_once(args):
         elif category == "auth_required":
             status = "blocked_auth"
             state["authBlocks"].append({"taskId": task["id"], "runId": run_id, "at": utcnow()})
-        elif category in ("network_transient", "timeout", "command_failed") and task["attempts"] < int(task.get("maxAttempts") or config["retry"]["maxAttempts"]):
+        elif category == "network_transient":
+            state["networkBlocks"].append({"taskId": task["id"], "runId": run_id, "at": utcnow()})
+            if task["attempts"] < int(task.get("maxAttempts") or config["retry"]["maxAttempts"]):
+                status = "retry_wait"
+                task["nextRunAt"] = retry_time(config, task["attempts"])
+            else:
+                status = "blocked_network"
+        elif category in ("timeout", "command_failed") and task["attempts"] < int(task.get("maxAttempts") or config["retry"]["maxAttempts"]):
             status = "retry_wait"
             task["nextRunAt"] = retry_time(config, task["attempts"])
-            if category == "network_transient":
-                state["networkBlocks"].append({"taskId": task["id"], "runId": run_id, "at": utcnow()})
         elif category == "worktree_conflict":
             status = "blocked_worktree"
         else:
@@ -1269,15 +1306,70 @@ def export_context_handoff(args):
     print(json.dumps({"handoff": str(out_file)}, ensure_ascii=True, indent=2))
 
 
+def trim_tail(items, limit):
+    if not isinstance(items, list) or limit is None or int(limit) < 0:
+        return items, 0
+    limit = int(limit)
+    if len(items) <= limit:
+        return items, 0
+    return items[-limit:], len(items) - limit
+
+
+def prune_files_by_age_and_size(directory, max_bytes, max_age_days, dry_run=False):
+    directory = Path(directory)
+    removed = []
+    removed_bytes = 0
+    if not directory.exists():
+        return removed, removed_bytes
+    files = [item for item in directory.rglob("*") if item.is_file()]
+    total = 0
+    rows = []
+    cutoff = time.time() - (int(max_age_days) * 86400) if int(max_age_days) >= 0 else None
+    for file in files:
+        try:
+            stat = file.stat()
+        except OSError:
+            continue
+        total += stat.st_size
+        rows.append((file, stat.st_size, stat.st_mtime))
+    rows.sort(key=lambda item: item[2])
+    for file, size, mtime in rows:
+        too_old = cutoff is not None and mtime < cutoff
+        too_large = max_bytes >= 0 and total > max_bytes
+        if not (too_old or too_large):
+            continue
+        removed.append(str(file))
+        removed_bytes += size
+        total -= size
+        if not dry_run:
+            try:
+                file.unlink()
+            except OSError:
+                pass
+    if not dry_run:
+        for directory_path in sorted([item for item in directory.rglob("*") if item.is_dir()], key=lambda item: len(item.parts), reverse=True):
+            try:
+                directory_path.rmdir()
+            except OSError:
+                pass
+    return removed, removed_bytes
+
+
 def cleanup_artifacts(root, config, dry_run=False):
     base = state_dir(root).resolve()
     runs = base / "runs"
     retention = config.get("retention", {})
     max_runs = int(retention.get("maxRuns", 80))
+    max_state_runs = int(retention.get("maxStateRuns", 200))
+    max_blocks = int(retention.get("maxBlocks", 100))
+    max_handoffs = int(retention.get("maxHandoffs", 40))
+    max_task_history = int(retention.get("maxTaskHistory", 50))
     max_age_days = int(retention.get("maxRunAgeDays", 14))
     max_log_bytes = int(retention.get("maxLogBytes", DEFAULT_MAX_LOG_BYTES))
+    max_cache_bytes = int(retention.get("maxCacheBytes", 200 * 1024 * 1024))
     removed = []
     truncated = []
+    state_trim = {}
     if runs.exists():
         run_dirs = [item for item in runs.iterdir() if item.is_dir()]
         run_dirs.sort(key=lambda item: item.stat().st_mtime, reverse=True)
@@ -1303,7 +1395,43 @@ def cleanup_artifacts(root, config, dry_run=False):
         truncated.append(str(log))
         if not dry_run:
             truncate_file_tail(log, max_log_bytes)
-    return {"stateDir": str(base), "removedRuns": removed, "truncatedLogs": truncated, "dryRun": dry_run}
+    if state_file(root).exists():
+        state = load_state(root)
+        state["runs"], state_trim["runs"] = trim_tail(state.get("runs", []), max_state_runs)
+        state["authBlocks"], state_trim["authBlocks"] = trim_tail(state.get("authBlocks", []), max_blocks)
+        state["networkBlocks"], state_trim["networkBlocks"] = trim_tail(state.get("networkBlocks", []), max_blocks)
+        task_histories = 0
+        for task in state.get("queue", []):
+            trimmed, removed_count = trim_tail(task.get("history", []), max_task_history)
+            task["history"] = trimmed
+            task_histories += removed_count
+        state_trim["taskHistory"] = task_histories
+        if not dry_run and any(state_trim.values()):
+            save_state(root, state)
+    removed_handoffs, removed_handoff_bytes = prune_files_by_age_and_size(base / "handoffs", -1 if max_handoffs < 0 else max_handoffs * DEFAULT_MAX_LOG_BYTES, max_age_days, dry_run)
+    handoff_dir = base / "handoffs"
+    if handoff_dir.exists() and max_handoffs >= 0:
+        handoffs = [item for item in handoff_dir.glob("*.md") if item.is_file()]
+        handoffs.sort(key=lambda item: item.stat().st_mtime, reverse=True)
+        for handoff in handoffs[max_handoffs:]:
+            removed_handoffs.append(str(handoff))
+            if not dry_run:
+                try:
+                    handoff.unlink()
+                except OSError:
+                    pass
+    removed_cache_files, removed_cache_bytes = prune_files_by_age_and_size(base / "npm-cache", max_cache_bytes, max_age_days, dry_run)
+    return {
+        "stateDir": str(base),
+        "removedRuns": removed,
+        "truncatedLogs": truncated,
+        "stateTrim": state_trim,
+        "removedHandoffs": removed_handoffs,
+        "removedHandoffBytes": removed_handoff_bytes,
+        "removedCacheFiles": removed_cache_files,
+        "removedCacheBytes": removed_cache_bytes,
+        "dryRun": dry_run,
+    }
 
 
 def cleanup_cmd(args):
@@ -1361,7 +1489,8 @@ def default_privacy_terms():
 
 def privacy_scan_path(root, extra_terms=None):
     root = Path(root).expanduser().resolve()
-    skip_dirs = {".git", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache", ".ruff_cache"}
+    skip_dirs = {".git", "__pycache__", ".pytest_cache", ".ruff_cache"}
+    dependency_dirs = {"node_modules", ".venv", "venv"}
     runtime_dirs = {".codex-autonomous", ".npm-cache", ".playwright-mcp", ".automation-state"}
     terms = default_privacy_terms() + list(extra_terms or [])
     secret_patterns = [
@@ -1371,17 +1500,27 @@ def privacy_scan_path(root, extra_terms=None):
     issues = []
     if not root.exists():
         return [{"path": str(root), "kind": "missing_path", "match": "path does not exist"}]
+    reported_dirs = set()
     for path in root.rglob("*"):
         rel = path.relative_to(root).as_posix()
         parts = set(Path(rel).parts)
         if parts & skip_dirs:
             continue
-        if path.is_dir():
-            if Path(rel).name in runtime_dirs:
-                issues.append({"path": rel, "kind": "runtime_directory", "match": Path(rel).name})
+        dependency_hit = sorted(parts & dependency_dirs)
+        if dependency_hit:
+            key = dependency_hit[0]
+            if key not in reported_dirs:
+                issues.append({"path": key, "kind": "dependency_directory", "match": key})
+                reported_dirs.add(key)
             continue
-        if parts & runtime_dirs:
-            issues.append({"path": rel, "kind": "runtime_artifact", "match": sorted(parts & runtime_dirs)[0]})
+        runtime_hit = sorted(parts & runtime_dirs)
+        if runtime_hit:
+            key = runtime_hit[0]
+            if key not in reported_dirs:
+                issues.append({"path": key, "kind": "runtime_directory", "match": key})
+                reported_dirs.add(key)
+            continue
+        if path.is_dir():
             continue
         if path.stat().st_size > 2 * 1024 * 1024 or not is_probably_text(path):
             continue
@@ -1438,7 +1577,7 @@ def activate(args):
     root.mkdir(parents=True, exist_ok=True)
     ensure_initialized(root)
     steps = [{"step": "init", "stateDir": str(state_dir(root))}]
-    if not args.skip_global:
+    if args.harden_global and not args.skip_global:
         steps.append({"step": "harden-global", **harden_global_config_file(args.config_path or None)})
     config = load_config(root)
     if args.autonomy_level:
@@ -1490,9 +1629,20 @@ def activate(args):
             os.chdir(old_cwd)
 
 
+def resolve_skill_dir_from_script():
+    script = Path(__file__).resolve()
+    candidates = [
+        script.parent.parent / "skills" / "codex-autonomous-dev",
+        script.parent.parent,
+    ]
+    for candidate in candidates:
+        if (candidate / "SKILL.md").exists():
+            return candidate
+    return candidates[0]
+
+
 def doctor(args):
     root = project_root()
-    ensure_initialized(root)
     config = load_config(root)
     checks = []
     for cmd in (["git", "--version"], ["codex", "doctor"]):
@@ -1501,14 +1651,16 @@ def doctor(args):
             continue
         result = run_cmd(cmd, root, 120)
         checks.append({"command": cmd, "ok": result["ok"], "code": result["code"], "category": "ok" if result["ok"] else classify(result)})
-    skill_root = Path(__file__).resolve().parents[1]
+    skill_root = resolve_skill_dir_from_script()
     skill_file = skill_root / "SKILL.md"
     lock_file = skill_root / "NIGHTPILOT_REQUIREMENTS_LOCK.md"
     skill_text = skill_file.read_text(encoding="utf-8", errors="replace") if skill_file.exists() else ""
+    trigger_terms = ("夜航员", "全自动", "无人开发", "activate")
+    trigger_ok = all(term in skill_text for term in trigger_terms)
     checks.append({
         "name": "skill-readable-triggers",
-        "ok": all(term in skill_text for term in ("夜航员", "全自动", "无人开发", "activate")),
-        "category": "ok" if all(term in skill_text for term in ("夜航员", "全自动", "无人开发", "activate")) else "skill_trigger_gap",
+        "ok": trigger_ok,
+        "category": "ok" if trigger_ok else "skill_trigger_gap",
     })
     checks.append({
         "name": "requirements-lock",
@@ -1541,6 +1693,8 @@ def run_loop(args):
     cycles = 0
     while args.max_cycles == 0 or cycles < args.max_cycles:
         run_once(args)
+        root = project_root()
+        cleanup_artifacts(root, load_config(root))
         cycles += 1
         time.sleep(args.idle_seconds)
 
@@ -1557,6 +1711,7 @@ def main(argv=None):
     activate_parser.add_argument("--max-attempts", type=int, default=3)
     activate_parser.add_argument("--autonomy-level", choices=["conservative", "balanced", "aggressive"], default="aggressive")
     activate_parser.add_argument("--min-free-memory-mb", type=int, default=None)
+    activate_parser.add_argument("--harden-global", action="store_true")
     activate_parser.add_argument("--skip-global", action="store_true")
     activate_parser.add_argument("--config-path", default="")
     activate_parser.add_argument("--force-seed", action="store_true")

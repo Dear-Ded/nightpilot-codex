@@ -40,7 +40,7 @@ That command performs:
 
 1. project state initialization;
 2. project Codex child-command hardening;
-3. optional future Codex default hardening;
+3. optional future Codex default hardening when `--harden-global` is used;
 4. goal adoption and task queue seeding;
 5. cleanup according to retention policy;
 6. readiness audit.
@@ -49,6 +49,12 @@ For actual long-running execution:
 
 ```powershell
 python <controller> activate --goal "<goal>" --start-loop
+```
+
+To also harden future ordinary Codex sessions, opt in explicitly:
+
+```powershell
+python <controller> activate --goal "<goal>" --harden-global
 ```
 
 For an already-running old workflow, run this once to retrofit queued prompts with the latest

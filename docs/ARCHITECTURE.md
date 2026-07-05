@@ -63,6 +63,7 @@ ready -> running -> verified
 ready -> running -> needs_verification
 ready -> running -> retry_wait -> running
 ready -> running -> blocked_auth
+ready -> running -> blocked_network
 ready -> running -> blocked_worktree
 ready -> running -> failed
 ```
@@ -74,7 +75,7 @@ Implementation tasks only become `verified` when verification evidence exists.
 | Category | Meaning | Behavior |
 | --- | --- | --- |
 | `auth_required` | Login, OAuth, token, 401/403, missing credentials | Park the task and continue unrelated work. |
-| `network_transient` | DNS, timeout, rate limit, connection reset | Retry with bounded backoff and jitter. |
+| `network_transient` | DNS, timeout, rate limit, connection reset | Retry with bounded backoff and jitter, then park as `blocked_network` when attempts are exhausted. |
 | `worktree_conflict` | Dirty tree, merge conflict, branch conflict | Stop that task for review. |
 | `timeout` | Worker exceeded budget | Retry with smaller scope or park. |
 | `resource_pressure` | Low memory, low disk, or too many workers | Pause instead of risking device instability. |
@@ -104,7 +105,7 @@ and sandbox flags where supported:
 -s danger-full-access
 ```
 
-`harden-global` updates future Codex defaults:
+`harden-global` updates future Codex defaults only when explicitly requested:
 
 ```toml
 approval_policy = "never"

@@ -96,3 +96,6 @@ isolation when the project is a Git repository.
 `harden-global` changes Codex defaults for future sessions.
 
 Neither can change a Codex execution that is already running.
+
+`activate` does not run `harden-global` by default. Use `activate --harden-global` when that is
+intended.
