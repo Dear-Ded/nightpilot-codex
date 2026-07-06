@@ -1,11 +1,9 @@
 # NightPilot Requirements Lock
 
-This packaged copy mirrors the installed skill's `NIGHTPILOT_REQUIREMENTS_LOCK.md`.
-For local installs, the source-of-truth file lives in the installed
-`codex-autonomous-dev` skill directory:
+This packaged copy summarizes the repository source-of-truth file:
 
 ```text
-<codex-skills-dir>/codex-autonomous-dev/NIGHTPILOT_REQUIREMENTS_LOCK.md
+skills/codex-autonomous-dev/NIGHTPILOT_REQUIREMENTS_LOCK.md
 ```
 
 The locked direction is:
@@ -33,4 +31,5 @@ The locked direction is:
   absolute machine paths, private project names, logs, caches, state files, screenshots, secrets,
   browser profiles, or run artifacts are published.
 
-Do not change implementation direction without first updating the installed source-of-truth file.
+Do not change implementation direction without first updating the source-of-truth file above and
+then reinstalling or syncing the user-level skill copy.

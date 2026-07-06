@@ -5,6 +5,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,10 @@ def config_file(root):
     return state_dir(root) / "config.json"
 
 
+def controller_lock_file(root):
+    return state_dir(root) / "controller.lock"
+
+
 def safe_id(value):
     text = re.sub(r"[^a-zA-Z0-9._-]+", "-", value.strip().lower()).strip("-")
     return text[:80] or "task"
@@ -62,7 +67,9 @@ def read_json(path, fallback):
 
 def write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def default_config(root):
@@ -91,6 +98,60 @@ def default_config(root):
             "level": "aggressive",
             "operateComputerWhenUseful": True,
             "solveLocallyBeforeBlocking": True
+        },
+        "host": {
+            "mode": "codex-coupled",
+            "requiresCodexHost": True,
+            "standaloneRuntime": False,
+            "description": "NightPilot augments a Codex conversation, Codex CLI session, or explicit user-started Codex project context; it is not an independent agent runtime."
+        },
+        "coordination": {
+            "stateOwner": "single-controller",
+            "maxImplementationWorkers": 1,
+            "parallelHandoffs": "isolated-export-only"
+        },
+        "toolPolicy": {
+            "subAgents": {
+                "enabled": True,
+                "allowedRoles": ["scout", "review", "verification", "release-hygiene"],
+                "implementationParallelism": "disabled-by-default",
+                "stateMutation": "single-controller-only"
+            },
+            "deviceControl": {
+                "enabled": True,
+                "scope": "non-destructive-inspection-and-local-verification",
+                "forbidden": [
+                    "account authorization",
+                    "payment",
+                    "credential entry",
+                    "OS network rewrite",
+                    "publishing",
+                    "broad delete/reset"
+                ]
+            }
+        },
+        "nativeIntegration": {
+            "strategy": "prefer-codex-native",
+            "prefer": [
+                "codex exec",
+                "codex exec resume",
+                "codex review",
+                "codex sandbox",
+                "codex doctor --json",
+                "codex mcp",
+                "codex plugin",
+                "codex resume",
+                "codex fork"
+            ],
+            "nightPilotOwns": [
+                "lightweight durable queue",
+                "single-controller lock",
+                "bounded retry classification",
+                "resource/cache guard",
+                "context handoff",
+                "policy drift detection",
+                "retention cleanup"
+            ]
         },
         "timeouts": {
             "codexSeconds": 10800,
@@ -149,7 +210,9 @@ def default_state():
             "openQuestions": [],
             "blockers": [],
             "lastCompactedAt": ""
-        }
+        },
+        "health": {},
+        "drift": {}
     }
 
 
@@ -163,6 +226,10 @@ def load_state(root):
     for key, value in default_state()["conversation"].items():
         if key not in state["conversation"]:
             state["conversation"][key] = value
+    if not isinstance(state.get("health"), dict):
+        state["health"] = {}
+    if not isinstance(state.get("drift"), dict):
+        state["drift"] = {}
     return state
 
 
@@ -217,6 +284,57 @@ def normalize_unattended_config(config):
     config["autonomy"].setdefault("level", "aggressive")
     config["autonomy"].setdefault("operateComputerWhenUseful", True)
     config["autonomy"].setdefault("solveLocallyBeforeBlocking", True)
+    config.setdefault("host", {})
+    config["host"].setdefault("mode", "codex-coupled")
+    config["host"].setdefault("requiresCodexHost", True)
+    config["host"].setdefault("standaloneRuntime", False)
+    config["host"].setdefault(
+        "description",
+        "NightPilot augments a Codex conversation, Codex CLI session, or explicit user-started Codex project context; it is not an independent agent runtime.",
+    )
+    config.setdefault("coordination", {})
+    config["coordination"].setdefault("stateOwner", "single-controller")
+    config["coordination"].setdefault("maxImplementationWorkers", 1)
+    config["coordination"].setdefault("parallelHandoffs", "isolated-export-only")
+    config.setdefault("toolPolicy", {})
+    config["toolPolicy"].setdefault("subAgents", {})
+    config["toolPolicy"]["subAgents"].setdefault("enabled", True)
+    config["toolPolicy"]["subAgents"].setdefault("allowedRoles", ["scout", "review", "verification", "release-hygiene"])
+    config["toolPolicy"]["subAgents"].setdefault("implementationParallelism", "disabled-by-default")
+    config["toolPolicy"]["subAgents"].setdefault("stateMutation", "single-controller-only")
+    config["toolPolicy"].setdefault("deviceControl", {})
+    config["toolPolicy"]["deviceControl"].setdefault("enabled", True)
+    config["toolPolicy"]["deviceControl"].setdefault("scope", "non-destructive-inspection-and-local-verification")
+    config["toolPolicy"]["deviceControl"].setdefault("forbidden", [
+        "account authorization",
+        "payment",
+        "credential entry",
+        "OS network rewrite",
+        "publishing",
+        "broad delete/reset",
+    ])
+    config.setdefault("nativeIntegration", {})
+    config["nativeIntegration"].setdefault("strategy", "prefer-codex-native")
+    config["nativeIntegration"].setdefault("prefer", [
+        "codex exec",
+        "codex exec resume",
+        "codex review",
+        "codex sandbox",
+        "codex doctor --json",
+        "codex mcp",
+        "codex plugin",
+        "codex resume",
+        "codex fork",
+    ])
+    config["nativeIntegration"].setdefault("nightPilotOwns", [
+        "lightweight durable queue",
+        "single-controller lock",
+        "bounded retry classification",
+        "resource/cache guard",
+        "context handoff",
+        "policy drift detection",
+        "retention cleanup",
+    ])
     config.setdefault("retention", {})
     config["retention"].setdefault("maxRuns", 80)
     config["retention"].setdefault("maxStateRuns", 200)
@@ -324,6 +442,105 @@ def truncate_file_tail(path, max_bytes=DEFAULT_MAX_LOG_BYTES):
     path.write_bytes(marker + tail)
 
 
+def render_command(command):
+    items = [str(item) for item in command]
+    if os.name == "nt":
+        return subprocess.list2cmdline(items)
+    return " ".join(shlex.quote(item) for item in items)
+
+
+def controller_command(subcommand, *args):
+    return [sys.executable or "python", str(Path(__file__).resolve()), subcommand, *[str(arg) for arg in args]]
+
+
+def help_mentions(output, *terms):
+    lowered = output.lower()
+    return all(term.lower() in lowered for term in terms)
+
+
+def detect_codex_native_capabilities(root):
+    if shutil.which("codex") is None:
+        return {"available": False, "reason": "codex command not found", "capabilities": {}}
+    result = run_cmd(["codex", "--help"], root, 60)
+    top = (result.get("stdout") or "") + (result.get("stderr") or "")
+    exec_result = run_cmd(["codex", "exec", "--help"], root, 60)
+    exec_help = (exec_result.get("stdout") or "") + (exec_result.get("stderr") or "")
+    capabilities = {
+        "exec": help_mentions(top, "exec"),
+        "execResume": help_mentions(exec_help, "resume"),
+        "execReview": help_mentions(exec_help, "review"),
+        "review": help_mentions(top, "review"),
+        "mcp": help_mentions(top, "mcp"),
+        "plugin": help_mentions(top, "plugin"),
+        "sandbox": help_mentions(top, "sandbox"),
+        "doctorJson": help_mentions(top, "doctor"),
+        "resume": help_mentions(top, "resume"),
+        "fork": help_mentions(top, "fork"),
+        "features": help_mentions(top, "features"),
+        "appServer": help_mentions(top, "app-server"),
+        "remoteControl": help_mentions(top, "remote-control"),
+    }
+    return {
+        "available": result.get("ok", False),
+        "strategy": "prefer-codex-native",
+        "capabilities": capabilities,
+    }
+
+
+def read_lock_payload(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def lock_age_seconds(payload):
+    started = payload.get("startedAt", "")
+    try:
+        started_at = datetime.fromisoformat(started)
+    except ValueError:
+        return None
+    return (datetime.now(timezone.utc) - started_at).total_seconds()
+
+
+def acquire_controller_lock(root, max_age_seconds=14400):
+    lock_path = controller_lock_file(root)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "pid": os.getpid(),
+        "project": str(Path(root).resolve()),
+        "startedAt": utcnow(),
+        "hostMode": "codex-coupled",
+        "stateOwner": "single-controller",
+    }
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            existing = read_lock_payload(lock_path)
+            age = lock_age_seconds(existing)
+            if age is not None and age > max_age_seconds:
+                try:
+                    lock_path.unlink()
+                    continue
+                except OSError:
+                    pass
+            return None, existing
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        return lock_path, payload
+
+
+def release_controller_lock(lock_path):
+    if not lock_path:
+        return
+    try:
+        Path(lock_path).unlink()
+    except OSError:
+        pass
+
+
 def run_cmd(command, cwd, timeout, stdin=None, log_path=None, max_log_bytes=DEFAULT_MAX_LOG_BYTES, npm_cache_dir=None):
     started = time.time()
     actual = list(command)
@@ -418,6 +635,23 @@ def classify(result):
     return "command_failed"
 
 
+def detect_policy_drift(result):
+    text = f"{result.get('stdout','')}\n{result.get('stderr','')}"
+    patterns = [
+        ("standalone_runtime", r"\b(standalone|daemon|scheduler|service)\b.*\b(agent|runtime|nightpilot|codex)\b"),
+        ("codex_replacement", r"\b(replace|replacement|reimplement|rewrite|clone)\b.*\bcodex\b|\bcodex\b.*\b(replace|replacement|reimplement|rewrite|clone)\b"),
+        ("network_rewrite", r"\b(change|edit|rewrite|reset)\b.*\b(dns|proxy|firewall|vpn|router|adapter)\b"),
+        ("unsafe_action", r"\b(payment|publish|production deploy|credential entry|git reset --hard)\b"),
+        ("parallel_state_owner", r"\b(parallel|concurrent)\b.*\b(state\.json|same queue|implementation worker)\b"),
+    ]
+    findings = []
+    lowered = text.lower()
+    for kind, pattern in patterns:
+        if re.search(pattern, lowered, re.I):
+            findings.append(kind)
+    return sorted(set(findings))
+
+
 def available_memory_mb():
     if os.name == "nt":
         class MemoryStatus(ctypes.Structure):
@@ -451,6 +685,38 @@ def available_disk_mb(path):
         return int(usage.free / 1024 / 1024)
     except OSError:
         return None
+
+
+def directory_size_bytes(path):
+    total = 0
+    base = Path(path)
+    if not base.exists():
+        return 0
+    for item in base.rglob("*"):
+        if not item.is_file():
+            continue
+        try:
+            total += item.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def runtime_cache_snapshot(root):
+    base = state_dir(root)
+    runs = base / "runs"
+    handoffs = base / "handoffs"
+    npm_cache = base / "npm-cache"
+    return {
+        "stateDir": str(base),
+        "runs": len([item for item in runs.iterdir() if item.is_dir()]) if runs.exists() else 0,
+        "handoffs": len([item for item in handoffs.glob("*.md")]) if handoffs.exists() else 0,
+        "npmCacheBytes": directory_size_bytes(npm_cache),
+        "logBytes": sum(
+            item.stat().st_size for item in base.rglob("*.log")
+            if item.is_file()
+        ) if base.exists() else 0,
+    }
 
 
 def active_codex_exec_count(root, exclude_pid=None):
@@ -602,6 +868,12 @@ def runtime_guard_text():
         "- Do not change OS DNS, proxy, firewall, VPN, router, or network adapter settings.",
         "- Do not restart, reopen, reinstall, replace, or reimplement Codex.",
         "- Do not build a replacement Codex or a new agent runtime as a recovery strategy.",
+        "- NightPilot augments the current Codex-hosted task; do not turn it into a standalone daemon or scheduler.",
+        "- Keep one state owner for the project queue; do not run parallel implementation workers against the same state file.",
+        "- Sub-agents are for bounded scouting, review, verification, and release hygiene unless the user explicitly defines isolated implementation ownership.",
+        "- Prefer Codex-native mechanisms: codex exec/resume, codex review, Codex thread/fork/handoff tools, Codex sandbox, MCP, and plugin tooling.",
+        "- Do not reimplement Codex-native threads, reviews, sandboxing, connector auth, or plugin discovery.",
+        "- Device control is for non-destructive inspection and local verification, not account authorization, payment, credential entry, OS network rewrites, publishing, broad deletes, or destructive resets.",
         "- Keep the workflow lightweight; do not add databases, daemons, or unbounded parallel workers unless explicitly requested.",
         "- Respect resource pressure; pause or reduce scope instead of forcing the device into instability.",
     ])
@@ -814,6 +1086,28 @@ def resource_snapshot(root, config):
         "freeDiskMb": available_disk_mb(root),
         "activeCodexExec": active_codex_exec_count(root),
         "blocked": resource_block(config, root),
+        "cache": runtime_cache_snapshot(root),
+    }
+
+
+def update_health_state(state, root, config):
+    resource = resource_snapshot(root, config)
+    recommendations = []
+    if resource.get("blocked"):
+        recommendations.append("Resource guard is blocking work; wait, close heavy apps, or reduce scope.")
+    if state.get("drift", {}).get("events"):
+        recommendations.append("Policy drift was detected; review the latest run before continuing unattended.")
+    if not state.get("queue"):
+        recommendations.append("Queue is empty; adopt a goal or add a task before starting unattended execution.")
+    state["health"] = {
+        "at": utcnow(),
+        "host": config.get("host"),
+        "coordination": config.get("coordination"),
+        "toolPolicy": config.get("toolPolicy"),
+        "nativeIntegration": config.get("nativeIntegration"),
+        "resource": resource,
+        "controllerLock": str(controller_lock_file(root)),
+        "recommendations": recommendations,
     }
 
 
@@ -846,6 +1140,12 @@ def build_permission_audit(root):
         "project": str(root),
         "projectCommand": config.get("codexCommand"),
         "projectAutonomy": config.get("autonomy"),
+        "host": config.get("host"),
+        "coordination": config.get("coordination"),
+        "toolPolicy": config.get("toolPolicy"),
+        "nativeIntegration": config.get("nativeIntegration"),
+        "codexNativeCapabilities": detect_codex_native_capabilities(root),
+        "controllerLock": str(controller_lock_file(root)),
         "projectVerificationPolicy": config.get("verificationPolicy"),
         "retention": config.get("retention"),
         "resource": resource_snapshot(root, config),
@@ -906,6 +1206,9 @@ def build_prompt(root, task, workdir, config):
     verify = task.get("verification") or config.get("verification") or []
     autonomy = config.get("autonomy", {})
     safety = config.get("safety", {})
+    host = config.get("host", {})
+    coordination = config.get("coordination", {})
+    tool_policy = config.get("toolPolicy", {})
     autonomy_level = autonomy.get("level", "aggressive")
     autonomy_rules = [
         f"Autonomy level: {autonomy_level}.",
@@ -919,8 +1222,17 @@ def build_prompt(root, task, workdir, config):
     forbidden_recovery = safety.get("forbiddenRecoveryActions") or []
     return "\n".join([
         "You are an autonomous Codex implementation worker.",
+        "You are operating inside a NightPilot-managed Codex workflow. NightPilot augments Codex; it is not a standalone agent runtime.",
+        f"Host mode: {host.get('mode', 'codex-coupled')}. State owner: {coordination.get('stateOwner', 'single-controller')}.",
         "",
         "Operate on one task only. Keep changes small, reviewable, and verified.",
+        "Do not start parallel implementation workers or mutate the same NightPilot state from another process.",
+        "Parallel handoffs are for isolated scouting/review unless the single controller owner imports the result.",
+        "Use sub-agents only for bounded scouting, review, verification, or release hygiene; do not use them as parallel implementation owners.",
+        "Prefer Codex-native mechanisms when available: codex exec/resume for workers, codex review for review, Codex thread/fork/handoff tools for thread work, Codex sandbox for sandboxed commands, and MCP/plugin mechanisms for external tools.",
+        "Do not reimplement Codex threads, reviews, sandboxing, MCP auth, or plugin discovery inside project code.",
+        "Use browser/computer/device-control tools for non-destructive inspection, diagnostics, and local verification when they unblock the task.",
+        "Do not use device control for account authorization, payment, credential entry, OS network rewrites, publishing, broad deletes, or destructive resets.",
         "Do not stage, commit, push, reset, or delete unrelated files unless explicitly requested.",
         "If auth is missing, stop only the auth-dependent part and report the exact requirement.",
         "If the network fails, preserve state, classify it as retryable when safe, use bounded backoff, and continue independent local work.",
@@ -931,6 +1243,9 @@ def build_prompt(root, task, workdir, config):
         "",
         "Forbidden recovery actions:",
         "\n".join(f"- {rule}" for rule in forbidden_recovery) if forbidden_recovery else "- none",
+        "",
+        "Tool policy:",
+        json.dumps(tool_policy, ensure_ascii=False, indent=2),
         "",
         f"Project root: {root}",
         f"Worker directory: {workdir}",
@@ -975,25 +1290,50 @@ def run_once(args):
     root = project_root()
     ensure_initialized(root)
     config = load_config(root)
+    codex_seconds = int(config.get("timeouts", {}).get("codexSeconds", 10800))
+    max_age = max(14400, codex_seconds + 600)
+    lock_path, payload = acquire_controller_lock(root, max_age)
+    if not lock_path:
+        result = {
+            "status": "controller_locked",
+            "category": "coordination_conflict",
+            "message": "Another NightPilot controller owns this project queue. Do not run parallel implementation loops against the same state.",
+            "lock": payload,
+        }
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return result
+    try:
+        return run_once_locked(args)
+    finally:
+        release_controller_lock(lock_path)
+
+
+def run_once_locked(args):
+    root = project_root()
+    ensure_initialized(root)
+    config = load_config(root)
     state = load_state(root)
     task = select_task(state)
     if not task:
-        print("no ready task")
-        return
+        result = {"status": "idle", "category": "no_ready_task", "queueSize": len(state.get("queue", []))}
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return result
     pressure = resource_block(config)
     if pressure:
         task["status"] = "retry_wait"
         task["nextRunAt"] = (datetime.now(timezone.utc) + timedelta(seconds=pressure["delaySeconds"])).replace(microsecond=0).isoformat()
         task.setdefault("history", []).append({"at": utcnow(), "status": "retry_wait", "category": "resource_pressure", **pressure})
         save_state(root, state)
-        print(json.dumps({"status": "retry_wait", "taskId": task["id"], **pressure}, ensure_ascii=True, indent=2))
-        return
+        result = {"status": "retry_wait", "taskId": task["id"], **pressure}
+        print(json.dumps(result, ensure_ascii=True, indent=2))
+        return result
     run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{task['id']}"
     run_dir = state_dir(root) / "runs" / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     task["status"] = "running"
     task["attempts"] = int(task.get("attempts", 0)) + 1
     task["updatedAt"] = utcnow()
+    update_health_state(state, root, config)
     save_state(root, state)
 
     try:
@@ -1001,9 +1341,20 @@ def run_once(args):
         prompt = build_prompt(root, task, workdir, config)
         (run_dir / "prompt.md").write_text(prompt, encoding="utf-8")
         command = list(config.get("codexCommand") or ["codex", "exec", "-"])
+        output_file = run_dir / "last-message.md"
+        if command and (is_codex_command_token(command[0]) or find_codex_command_index(command) >= 0):
+            if "-o" not in command and "--output-last-message" not in command:
+                try:
+                    exec_index = command.index("exec")
+                    command[exec_index + 1:exec_index + 1] = ["-o", str(output_file)]
+                except ValueError:
+                    command.extend(["-o", str(output_file)])
         cache_dir = state_dir(root) / "npm-cache"
         codex_result = run_cmd(command, workdir, int(config["timeouts"]["codexSeconds"]), stdin=prompt, log_path=run_dir / "codex.log", npm_cache_dir=cache_dir)
         category = "ok" if codex_result["ok"] else classify(codex_result)
+        drift_findings = detect_policy_drift(codex_result)
+        if drift_findings:
+            category = "policy_drift"
         verify_results = []
         verification_commands = task.get("verification") or config.get("verification") or []
         if codex_result["ok"]:
@@ -1037,6 +1388,8 @@ def run_once(args):
             task["nextRunAt"] = retry_time(config, task["attempts"])
         elif category == "worktree_conflict":
             status = "blocked_worktree"
+        elif category == "policy_drift":
+            status = "failed"
         else:
             status = "failed"
         record = {
@@ -1051,6 +1404,8 @@ def run_once(args):
                 {k: item.get(k) for k in ("command", "ok", "code", "durationSeconds", "timedOut", "category")}
                 for item in verify_results
             ],
+            "policyDrift": drift_findings,
+            "lastMessage": str(output_file) if output_file.exists() else "",
             "completedAt": utcnow(),
         }
     except Exception as exc:
@@ -1067,19 +1422,37 @@ def run_once(args):
     task["status"] = status
     task["updatedAt"] = utcnow()
     task.setdefault("history", []).append({"at": utcnow(), "runId": run_id, "status": status, "category": category})
+    if category == "policy_drift":
+        state.setdefault("drift", {}).setdefault("events", []).append({
+            "taskId": task["id"],
+            "runId": run_id,
+            "at": utcnow(),
+            "findings": record.get("policyDrift", []),
+        })
+    update_health_state(state, root, config)
     state["runs"].append(record)
     write_json(run_dir / "run.json", record)
     save_state(root, state)
     print(json.dumps(record, ensure_ascii=True, indent=2))
+    return record
 
 
 def status_cmd(args):
     root = project_root()
     ensure_initialized(root)
+    config = load_config(root)
     state = load_state(root)
     summary = {
         "state": str(state_file(root)),
         "updatedAt": state.get("updatedAt"),
+        "host": config.get("host"),
+        "coordination": config.get("coordination"),
+        "toolPolicy": config.get("toolPolicy"),
+        "nativeIntegration": config.get("nativeIntegration"),
+        "codexNativeCapabilities": detect_codex_native_capabilities(root),
+        "controllerLock": str(controller_lock_file(root)),
+        "health": state.get("health", {}),
+        "drift": state.get("drift", {}),
         "queue": [
             {
                 "id": task.get("id"),
@@ -1545,6 +1918,34 @@ def privacy_scan(args):
         raise SystemExit(1)
 
 
+def release_check(args):
+    root = resolve_target_path(args.path)
+    script = Path(__file__).resolve()
+    selftest = script.with_name("autonomous_dev_selftest.py")
+    checks = []
+    commands = [
+        [sys.executable, str(selftest)],
+        [sys.executable, str(script), "doctor"],
+        [sys.executable, str(script), "privacy-scan", "--path", str(root), "--fail"],
+    ]
+    for command in commands:
+        result = run_cmd(command, root, int(args.timeout_seconds))
+        checks.append({
+            "command": render_command(command),
+            "ok": result["ok"],
+            "code": result["code"],
+            "durationSeconds": result["durationSeconds"],
+            "category": "ok" if result["ok"] else classify(result),
+            "stdoutTail": compact_text(result.get("stdout", ""), 1000),
+            "stderrTail": compact_text(result.get("stderr", ""), 1000),
+        })
+    overall = all(item["ok"] for item in checks)
+    payload = {"ok": overall, "project": str(root), "checks": checks}
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    if args.fail and not overall:
+        raise SystemExit(1)
+
+
 def sleep_ready_report(root):
     config = load_config(root)
     state = load_state(root)
@@ -1555,11 +1956,16 @@ def sleep_ready_report(root):
     return {
         "readyForUnattendedRun": ready,
         "goalState": str(state_file(root)),
+        "host": config.get("host"),
+        "coordination": config.get("coordination"),
+        "toolPolicy": config.get("toolPolicy"),
+        "controllerLock": str(controller_lock_file(root)),
         "queueSize": len(state.get("queue", [])),
         "readyTasks": len(ready_tasks),
         "blockedTasks": len(blocked_tasks),
         "authBlocks": len(state.get("authBlocks", [])),
         "networkBlocks": len(state.get("networkBlocks", [])),
+        "driftEvents": len(state.get("drift", {}).get("events", [])),
         "resource": audit["resource"],
         "recommendations": audit.get("recommendations", []),
         "parentSessionLimit": audit.get("parentSessionLimit"),
@@ -1616,7 +2022,7 @@ def activate(args):
         "steps": steps,
         "sleepReady": report,
         "startLoop": bool(args.start_loop),
-        "nextCommand": f"python {Path(__file__).resolve()} run-loop --max-cycles 0",
+        "nextCommand": render_command(controller_command("run-loop", "--max-cycles", "0")),
     }
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.start_loop:
@@ -1673,6 +2079,21 @@ def doctor(args):
         "category": "ok" if not bool(resource_block(config, root)) else "resource_pressure",
         "snapshot": resource_snapshot(root, config),
     })
+    native = detect_codex_native_capabilities(root)
+    required_native = ("exec", "review", "sandbox", "doctorJson")
+    native_ok = native.get("available") and all(native.get("capabilities", {}).get(item) for item in required_native)
+    checks.append({
+        "name": "codex-native-capabilities",
+        "ok": bool(native_ok),
+        "category": "ok" if native_ok else "native_capability_gap",
+        "snapshot": native,
+    })
+    checks.append({
+        "name": "controller-python",
+        "ok": bool(sys.executable),
+        "category": "ok" if sys.executable else "python_resolution_gap",
+        "command": render_command(controller_command("status")),
+    })
     privacy_issues = privacy_scan_path(skill_root)
     checks.append({
         "name": "skill-privacy-scan",
@@ -1692,11 +2113,16 @@ def init_cmd(args):
 def run_loop(args):
     cycles = 0
     while args.max_cycles == 0 or cycles < args.max_cycles:
-        run_once(args)
+        result = run_once(args) or {}
         root = project_root()
         cleanup_artifacts(root, load_config(root))
         cycles += 1
-        time.sleep(args.idle_seconds)
+        delay = args.idle_seconds
+        if result.get("status") == "idle":
+            delay = max(delay, int(getattr(args, "empty_queue_seconds", 300)))
+        elif result.get("status") == "controller_locked":
+            delay = max(delay, int(getattr(args, "lock_wait_seconds", 120)))
+        time.sleep(delay)
 
 
 def main(argv=None):
@@ -1735,6 +2161,11 @@ def main(argv=None):
     privacy.add_argument("--deny", action="append", default=[])
     privacy.add_argument("--fail", action="store_true")
     privacy.set_defaults(func=privacy_scan)
+    release = sub.add_parser("release-check")
+    release.add_argument("--path", default="")
+    release.add_argument("--timeout-seconds", type=int, default=120)
+    release.add_argument("--fail", action="store_true")
+    release.set_defaults(func=release_check)
     log = sub.add_parser("log-turn")
     log.add_argument("--role", default="user")
     log.add_argument("--text", default="")
@@ -1800,6 +2231,8 @@ def main(argv=None):
     loop = sub.add_parser("run-loop")
     loop.add_argument("--max-cycles", type=int, default=1)
     loop.add_argument("--idle-seconds", type=int, default=60)
+    loop.add_argument("--empty-queue-seconds", type=int, default=300)
+    loop.add_argument("--lock-wait-seconds", type=int, default=120)
     loop.set_defaults(func=run_loop)
     args = parser.parse_args(argv)
     args.func(args)

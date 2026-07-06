@@ -1,7 +1,7 @@
 {
   "name": "codex-autonomous-dev",
   "version": "0.2.0",
-  "description": "NightPilot / \u591c\u822a\u5458: reusable autonomous Codex development controller triggered by long-running, unattended, goal-mode, and full-auto project work.",
+  "description": "NightPilot / \u591c\u822a\u5458: Codex-native long-running unattended development enhancer for goal mode, overnight tasks, retries, handoffs, and resource guardrails.",
   "author": {
     "name": "Dear-Ded"
   },
@@ -10,21 +10,40 @@
   "license": "MIT",
   "keywords": [
     "codex",
+    "openai-codex",
+    "codex-plugin",
+    "codex-skill",
+    "codex-cli",
     "autonomous-development",
+    "autonomous-coding",
+    "ai-coding-agent",
     "nightpilot",
+    "yehangyuan",
+    "long-running-agent",
+    "long-running-codex",
     "ai-agent",
     "unattended-coding",
-    "workflow-automation"
+    "unattended-development",
+    "overnight-coding",
+    "hands-off-coding",
+    "goal-mode",
+    "workflow-automation",
+    "context-handoff",
+    "worktree-isolation",
+    "retry-classification",
+    "resource-guard"
   ],
   "skills": "./skills/",
   "interface": {
     "displayName": "NightPilot / \u591c\u822a\u5458",
     "shortDescription": "Overnight autonomous Codex development.",
-    "longDescription": "NightPilot / \u591c\u822a\u5458 adds a reusable Skill and local controller for existing or new projects. It activates when users ask for long-running, unattended, goal-mode, full-auto, overnight, or hands-off development. It provides low-cost old conversation takeover, activate-based setup, project and global permission hardening, task queues, Git worktree branch isolation, long-conversation memory compaction, context handoff exports, bounded network retry, auth blocker parking, resource guards, retention cleanup, privacy scanning, anti-hallucination network recovery boundaries, self-tests, and verification evidence tracking.",
+    "longDescription": "NightPilot / \u591c\u822a\u5458 adds a Codex-native Skill and lightweight local controller for existing or new projects. It activates when users ask for long-running, unattended, goal-mode, full-auto, overnight, or hands-off development. It augments Codex rather than replacing it, preferring codex exec, codex review, codex sandbox, MCP/plugin tooling, and Codex thread/sub-agent primitives where available. It provides low-cost old conversation takeover, activate-based setup, project and optional global permission hardening, a single-owner task queue, Git worktree branch isolation, long-conversation memory compaction, context handoff exports, bounded network retry, auth blocker parking, resource and cache guards, policy drift detection, retention cleanup, privacy scanning, anti-hallucination network recovery boundaries, self-tests, release checks, and verification evidence tracking.",
     "developerName": "Dear-Ded",
     "category": "Productivity",
     "capabilities": [
       "Long-running autonomous development",
+      "Codex-native-first integration",
+      "Codex CLI and Codex desktop workflow enhancement",
       "Keyword-triggered unattended workflow hardening",
       "Low-cost old conversation takeover",
       "One-command activate workflow",
@@ -35,6 +54,7 @@
       "Existing project takeover",
       "New project scaffolding",
       "Task queue and state recovery",
+      "Single-controller project ownership",
       "Git worktree branch isolation",
       "Long conversation memory compaction",
       "Context recall and handoff export",
@@ -44,7 +64,10 @@
       "Network and authorization blocker handling",
       "Anti-hallucination network recovery boundaries",
       "Resource pressure guardrails",
+      "Device and cache guard snapshots",
+      "Policy drift detection",
       "Retention cleanup",
+      "One-command release checks",
       "Release privacy scanning"
     ],
     "defaultPrompt": "Use NightPilot / \u591c\u822a\u5458 with $codex-autonomous-dev to take over this project in full-auto mode."

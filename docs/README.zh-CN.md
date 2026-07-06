@@ -2,7 +2,10 @@
 
 > 一个轻量的 Codex 长时间无人开发增强层。它不替代 Codex，不绕过 Codex 底层机制，而是围绕原版 Codex 的权限、沙盒、工具、目标、线程和执行逻辑做更稳的排布。
 
-[English README](../README.md) · [快速开始](QUICKSTART.md) · [架构](ARCHITECTURE.md) · [FAQ](FAQ.md)
+[English README](../README.md) · [快速开始](QUICKSTART.md) · [架构](ARCHITECTURE.md) · [FAQ](FAQ.md) · [可发现性](DISCOVERY.md)
+
+你也可以把它理解为：Codex 无人开发、Codex 长时间托管任务、Codex 全自动目标模式、
+Codex 夜间开发、Codex 网络重试、Codex 上下文接续和 Codex worktree 隔离的轻量增强层。
 
 ## 解决什么问题
 
@@ -50,7 +53,9 @@ python <controller> activate --goal "<你的目标>" --start-loop
 | 防幻觉恢复 | 网络失败绝不能变成修改系统网络、重启/重装 Codex、重新打开父 Codex、重写一个 Codex。 |
 | 长上下文管理 | 记录关键需求、决策、阻塞和下一步，并导出交接包。 |
 | 分支/工作区隔离 | Git 项目优先使用每任务一个 branch/worktree。 |
+| 单控制器所有权 | 同一项目默认只有一个 NightPilot 状态 owner，避免多任务并行抢同一个队列。 |
 | 资源边界 | 检查内存、磁盘和活跃 worker 数量；资源压力高时暂停。 |
+| Codex 原生适配 | 优先使用 `codex exec`、`codex review`、`codex sandbox`、MCP/plugin 和 Codex 线程/子 agent 能力。 |
 | 保留策略 | 控制运行目录和日志体积，避免长跑变成垃圾文件堆积。 |
 | 发布隐私门禁 | 发布前扫描本机路径、运行状态、缓存、日志和疑似密钥。 |
 

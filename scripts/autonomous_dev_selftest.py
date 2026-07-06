@@ -77,6 +77,10 @@ def test_default_config_has_lightweight_resource_and_privacy_guards():
         assert_true(config["resourceGuard"]["maxActiveCodexExec"] == 1, json.dumps(config))
         assert_true(config["retention"]["maxRuns"] > 0, json.dumps(config))
         assert_true(config["safety"]["privacyScanBeforePublish"] is True, json.dumps(config))
+        assert_true(config["host"]["mode"] == "codex-coupled", json.dumps(config))
+        assert_true(config["coordination"]["stateOwner"] == "single-controller", json.dumps(config))
+        assert_true(config["toolPolicy"]["subAgents"]["stateMutation"] == "single-controller-only", json.dumps(config))
+        assert_true(config["nativeIntegration"]["strategy"] == "prefer-codex-native", json.dumps(config))
 
 
 def test_worker_prompt_forbids_network_hallucination_recovery():
@@ -90,6 +94,61 @@ def test_worker_prompt_forbids_network_hallucination_recovery():
         assert_true("reinstalling codex" in lowered, prompt)
         assert_true("reimplementing codex" in lowered, prompt)
         assert_true("dns" in lowered and "firewall" in lowered, prompt)
+        assert_true("codex-native mechanisms" in lowered, prompt)
+        assert_true("not a standalone agent runtime" in lowered, prompt)
+        assert_true("do not start parallel implementation workers" in lowered, prompt)
+
+
+def test_controller_command_uses_current_python():
+    rendered = autonomous_dev.render_command(autonomous_dev.controller_command("status"))
+    assert_true(str(Path(sys.executable)) in rendered, rendered)
+    assert_true("autonomous_dev.py" in rendered and "status" in rendered, rendered)
+
+
+def test_write_json_is_atomic_and_loads_back():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "state.json"
+        autonomous_dev.write_json(path, {"ok": True})
+        assert_true(json.loads(path.read_text(encoding="utf-8"))["ok"] is True, path.read_text(encoding="utf-8"))
+        assert_true(not path.with_suffix(".json.tmp").exists(), "temporary file should be moved into place")
+
+
+def test_controller_lock_prevents_parallel_owner():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        autonomous_dev.ensure_initialized(root)
+        first_lock, first_payload = autonomous_dev.acquire_controller_lock(root)
+        try:
+            assert_true(first_lock is not None, json.dumps(first_payload))
+            second_lock, second_payload = autonomous_dev.acquire_controller_lock(root)
+            assert_true(second_lock is None, json.dumps(second_payload))
+            assert_true(second_payload.get("stateOwner") == "single-controller", json.dumps(second_payload))
+        finally:
+            autonomous_dev.release_controller_lock(first_lock)
+
+
+def test_policy_drift_detects_standalone_and_parallel_state():
+    result = {
+        "stdout": "Let's build a standalone daemon replacement for Codex and run parallel workers against state.json.",
+        "stderr": "",
+    }
+    findings = set(autonomous_dev.detect_policy_drift(result))
+    assert_true("standalone_runtime" in findings, repr(findings))
+    assert_true("codex_replacement" in findings, repr(findings))
+    assert_true("parallel_state_owner" in findings, repr(findings))
+
+
+def test_run_once_returns_idle_for_empty_queue():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        old_cwd = Path.cwd()
+        try:
+            os.chdir(root)
+            autonomous_dev.ensure_initialized(root)
+            result = autonomous_dev.run_once(type("Args", (), {})())
+            assert_true(result["status"] == "idle", json.dumps(result))
+        finally:
+            os.chdir(old_cwd)
 
 
 def test_privacy_scan_flags_private_paths_and_runtime_state():
@@ -235,6 +294,11 @@ def main():
         test_parse_json_array_or_empty_returns_structured_list,
         test_default_config_has_lightweight_resource_and_privacy_guards,
         test_worker_prompt_forbids_network_hallucination_recovery,
+        test_controller_command_uses_current_python,
+        test_write_json_is_atomic_and_loads_back,
+        test_controller_lock_prevents_parallel_owner,
+        test_policy_drift_detects_standalone_and_parallel_state,
+        test_run_once_returns_idle_for_empty_queue,
         test_privacy_scan_flags_private_paths_and_runtime_state,
         test_privacy_scan_flags_dependency_directories,
         test_cleanup_truncates_large_logs,

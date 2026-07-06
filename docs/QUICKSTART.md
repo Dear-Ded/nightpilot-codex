@@ -36,6 +36,10 @@ NightPilot should run the low-cost activation path:
 python <controller> activate --goal "<goal>"
 ```
 
+If `python` is not a real interpreter on Windows, use the Python executable reported by the Codex
+workspace runtime, or copy the exact `nextCommand` printed by `activate`. NightPilot now prints a
+resume command with the Python executable that actually ran the controller.
+
 That command performs:
 
 1. project state initialization;
@@ -112,7 +116,8 @@ replacement Codex.
 Before publishing a package:
 
 ```powershell
-python <controller> cleanup
-python <controller> privacy-scan --path <publish-dir> --fail
-python <controller-selftest>
+python <controller> release-check --path <publish-dir> --fail
 ```
+
+After pushing to GitHub, apply the repository topics from
+[`DISCOVERY.md`](DISCOVERY.md) so users can find it through GitHub search.

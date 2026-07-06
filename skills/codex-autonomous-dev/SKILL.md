@@ -12,6 +12,10 @@ development sessions with fewer interruptions by using durable local state, perm
 where Codex supports it, task queues, branch/worktree isolation, retry classification, context
 handoffs, resource guards, and verification evidence.
 
+NightPilot is Codex-coupled. It augments a Codex conversation, Codex CLI session, or explicit
+user-started Codex project context. It is not a standalone agent, daemon, scheduler, or replacement
+Codex runtime, and it must not initiate unrelated work outside the selected project and goal.
+
 It does not bypass Codex internals, real account authorization, payment, CAPTCHA, missing secrets,
 or platform outages.
 
@@ -104,9 +108,14 @@ When the user asks to begin:
 Use this operating model:
 
 - The active chat is not the source of truth. Use `.codex-autonomous/state.json`.
+- NightPilot remains attached to the selected Codex-hosted project and goal; do not reposition it
+  as an independent agent runtime.
 - Convert the product goal into small queued tasks.
 - Prefer one branch/worktree per implementation task.
-- Run one Codex child task at a time unless the project policy safely allows more.
+- Run one Codex child task at a time by default. Do not run multiple implementation workers against
+  the same `.codex-autonomous/state.json`.
+- Treat the active controller as the single state owner. Parallel handoffs are for isolated
+  scouting/review unless the state owner imports their results.
 - Retry network/timeouts with bounded backoff and jitter.
 - Park auth blockers and continue unrelated tasks.
 - Never treat network failure as permission to change OS/network/Codex installation state.

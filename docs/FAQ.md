@@ -73,6 +73,16 @@ The current version is a plugin plus skill plus local controller. That is enough
 project takeover and durable local state. A deeper service can be added later, but the core
 reliability model does not require it.
 
+## How do people find the project?
+
+The README and plugin manifest include search-friendly terms such as Codex unattended coding,
+Codex goal mode, overnight coding, context handoff, worktree isolation, retry classification, and
+resource guard. After publishing, set the GitHub About description and repository topics from
+[`DISCOVERY.md`](DISCOVERY.md).
+
+NightPilot should be discoverable without overstating the product: it is a Codex-native
+long-running task enhancer, not a standalone coding agent.
+
 ## Where is the state stored?
 
 Inside the target project:

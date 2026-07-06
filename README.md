@@ -2,6 +2,11 @@
   <img src="assets/nightpilot-banner.svg" alt="NightPilot / 夜航员 banner" width="100%">
 </p>
 
+# NightPilot / 夜航员
+
+Codex-native long-running unattended development enhancer for overnight coding, goal mode,
+hands-off project work, context handoffs, bounded retries, resource guards, and safer recovery.
+
 <p align="center">
   <a href="https://github.com/Dear-Ded/nightpilot-codex"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-nightpilot--codex-0B1220?style=for-the-badge&logo=github"></a>
   <img alt="Codex plugin" src="https://img.shields.io/badge/Codex-plugin-F0A03B?style=for-the-badge">
@@ -11,7 +16,7 @@
 
 <p align="center">
   <strong>NightPilot / 夜航员</strong><br>
-  A lightweight Codex autonomy layer for long-running, low-interruption development.
+  A lightweight Codex reliability layer for long-running, low-interruption development.
 </p>
 
 <p align="center">
@@ -19,10 +24,14 @@
   <a href="docs/README.zh-CN.md">简体中文</a> ·
   <a href="docs/QUICKSTART.md">Quickstart</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/DISCOVERY.md">Discovery</a> ·
   <a href="docs/FAQ.md">FAQ</a>
 </p>
 
 ## English
+
+Also known as: `NightPilot`, `夜航员`, `codex-autonomous-dev`, `Codex unattended coding`,
+`Codex goal mode`, `overnight Codex`, `hands-off coding agent`, and `long-running Codex workflow`.
 
 NightPilot helps Codex stay useful during long development runs. It turns a rough product goal into
 a durable local workflow with state files, task queues, retry classification, worktree isolation,
@@ -30,6 +39,23 @@ context handoffs, verification evidence, resource guards, and release privacy ch
 
 It does not replace Codex. It does not bypass Codex internals, OAuth, payment, missing secrets,
 CAPTCHA, powered-off machines, or platform outages.
+
+NightPilot is Codex-coupled. It is activated from a Codex conversation, Codex CLI session, or
+explicit user-started project context. It is not a standalone agent, daemon, scheduler, or
+replacement runtime.
+
+NightPilot is also Codex-native-first. It prefers `codex exec`, `codex review`, `codex sandbox`,
+Codex MCP/plugin tooling, and Codex thread/sub-agent primitives where available, then adds only the
+lightweight unattended-state layer that Codex does not directly provide.
+
+## Best For
+
+- Keeping a Codex project task running overnight with fewer interruptions.
+- Recovering from transient network/package registry failures without restarting the whole mission.
+- Parking login, OAuth, payment, or missing-secret blockers while continuing independent local work.
+- Preserving long-context decisions and handoffs across old Codex conversations.
+- Avoiding multi-agent confusion with one project queue owner and isolated worktree lanes.
+- Auditing release hygiene before publishing a Codex plugin or automation wrapper.
 
 ## Why It Exists
 
@@ -88,6 +114,18 @@ python <controller> activate --goal "<your goal>" --start-loop
 | Resource guard | Checks memory, disk, and active worker pressure before long loops. |
 | Retention cleanup | Bounds run directories and log size so long runs do not become cache/log leaks. |
 | Privacy gate | Scans release packages for local paths, runtime state, caches, logs, and secret-like content before publishing. |
+
+## Project Management
+
+NightPilot is managed as a productized Codex reliability layer. Planning, risk tracking, release
+gates, and the current improvement backlog live in
+[`docs/PROJECT_MANAGEMENT.md`](docs/PROJECT_MANAGEMENT.md).
+
+The native integration map lives in
+[`docs/CODEX_NATIVE_INTEGRATION.md`](docs/CODEX_NATIVE_INTEGRATION.md).
+
+Repository discoverability guidance lives in
+[`docs/DISCOVERY.md`](docs/DISCOVERY.md).
 
 ## How It Works
 
@@ -161,6 +199,7 @@ It can:
 
 It cannot:
 
+- start unrelated work independently from a Codex/user-started project context;
 - change an already-running parent Codex turn's approval policy;
 - bypass real login, OAuth, payment, CAPTCHA, missing secrets, or external account permissions;
 - keep a sleeping or powered-off machine running;

@@ -12,6 +12,11 @@ Use this checklist before publishing NightPilot updates.
 - Confirm the package does not contain `.codex-autonomous/`, logs, caches, browser profiles,
   screenshots, local state, secrets, tokens, private project names, or absolute machine paths.
 - Confirm README and docs describe honest boundaries.
+- Confirm README first screen includes a clear H1, one-sentence product description, Quickstart
+  link, Chinese link, and native integration link.
+- Confirm `.codex-plugin/plugin.json` has useful keywords for Codex, NightPilot, unattended
+  development, goal mode, worktrees, retries, context handoff, and resource guards.
+- Confirm `docs/DISCOVERY.md` is current and GitHub About/topics are updated after push.
 - Confirm network failure handling says retry/backoff/park only, with no OS network rewrite,
   Codex restart/reinstall, or Codex reimplementation.
 - Confirm the one-sentence old conversation invocation is short and non-technical.
@@ -21,9 +26,7 @@ Use this checklist before publishing NightPilot updates.
 ## Suggested Commands
 
 ```powershell
-python scripts/autonomous_dev_selftest.py
-python scripts/autonomous_dev.py privacy-scan --path . --fail
-python scripts/autonomous_dev.py doctor
+python scripts/autonomous_dev.py release-check --path . --fail
 git status --short
 git diff --stat
 ```
